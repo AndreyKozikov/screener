@@ -46,6 +46,7 @@ import type {
 
 type ChartRecord = Record<string, string | number | null>;
 type ChartLine = { key: string; label: string; color: string };
+const CHART_LINE_DASHES = [undefined, '7 4', '2 4'];
 type ChartStat = { label: string; value: string };
 type CurveSnapshot = MacroDashboardResponse['dashboard_charts']['yield_curve']['history'][number];
 
@@ -196,10 +197,11 @@ const MetricCard: React.FC<{ indicator: MacroDashboardIndicator; lead?: boolean 
 const ChartPlot: React.FC<{
   data: ChartRecord[];
   lines: ChartLine[];
+  labelledBy: string;
   flexible?: boolean;
   dateFormatter?: (date: string) => string;
   emptyText?: string;
-}> = ({ data, lines, flexible = false, dateFormatter, emptyText = 'Нет доступных наблюдений' }) => {
+}> = ({ data, lines, labelledBy, flexible = false, dateFormatter, emptyText = 'Нет доступных наблюдений' }) => {
   const hasValues = data.some((point) => lines.some((line) => (
     typeof point[line.key] === 'number' && Number.isFinite(point[line.key])
   )));
@@ -219,7 +221,7 @@ const ChartPlot: React.FC<{
         </Box>
       ) : (
         <ResponsiveContainer width="100%" height="100%">
-          <LineChart data={data} margin={{ top: 8, right: 8, bottom: 0, left: -4 }}>
+          <LineChart data={data} aria-labelledby={labelledBy} margin={{ top: 8, right: 8, bottom: 0, left: -4 }}>
             <CartesianGrid stroke="#e8eef6" strokeDasharray="3 3" vertical={false} />
             <XAxis
               dataKey="date"
@@ -244,7 +246,7 @@ const ChartPlot: React.FC<{
               formatter={(value, name) => [value == null ? '—' : `${formatNumber(Number(value))}%`, name]}
               contentStyle={{ border: `1px solid ${colors.border}`, borderRadius: 8, fontSize: 12, boxShadow: '0 6px 20px rgba(33, 65, 105, 0.12)' }}
             />
-            {lines.map((line) => (
+            {lines.map((line, index) => (
               <Line
                 key={line.key}
                 type="monotone"
@@ -252,6 +254,7 @@ const ChartPlot: React.FC<{
                 name={line.label}
                 stroke={line.color}
                 strokeWidth={2.5}
+                strokeDasharray={CHART_LINE_DASHES[index]}
                 dot={false}
                 activeDot={{ r: 4 }}
                 connectNulls={false}
@@ -281,6 +284,8 @@ const ChartPanel: React.FC<{
   const [rangeFrom, setRangeFrom] = useState('');
   const [rangeTo, setRangeTo] = useState('');
   const dateFieldId = useId();
+  const chartTitleId = `${dateFieldId}-chart-title`;
+  const dialogTitleId = `${dateFieldId}-dialog-title`;
   const rangeData = historyData ?? data;
   const availableDates = curveHistory?.map((snapshot) => snapshot.date)
     ?? rangeData.map((point) => String(point.date ?? '')).filter(Boolean);
@@ -331,12 +336,14 @@ const ChartPanel: React.FC<{
   // Подпись серии и последнее значение вместо цветного текста легенды.
   const renderSeriesValues = (values: ChartRecord[] | null, valueLines: ChartLine[]) => (
     <Stack direction="row" flexWrap="wrap" columnGap={2.5} rowGap={1} sx={{ px: 2, pt: 1, pb: 2 }}>
-      {valueLines.map((line) => {
+      {valueLines.map((line, index) => {
         const latest = values ? [...values].reverse().find((point) => point[line.key] != null) : undefined;
         const value = latest?.[line.key];
         return (
           <Box key={line.key} sx={{ display: 'flex', alignItems: 'center', gap: 0.75, minWidth: 0 }}>
-            <Box sx={{ width: '0.875rem', height: '0.1875rem', borderRadius: '0.125rem', bgcolor: line.color, flexShrink: 0 }} />
+            <Box component="svg" viewBox="0 0 24 4" aria-hidden="true" focusable="false" sx={{ width: 24, height: 4, flexShrink: 0 }}>
+              <line x1="0" y1="2" x2="24" y2="2" stroke={line.color} strokeWidth="2.5" strokeDasharray={CHART_LINE_DASHES[index]} />
+            </Box>
             <Typography sx={{ color: colors.muted, fontSize: '0.8rem', lineHeight: 1.4 }}>{line.label}:</Typography>
             {values && (
               <Typography sx={{ color: colors.text, fontSize: '0.8rem', fontWeight: 600, lineHeight: 1.4, fontVariantNumeric: 'tabular-nums' }}>
@@ -366,7 +373,7 @@ const ChartPanel: React.FC<{
       <Paper variant="outlined" sx={{ minWidth: 0, borderRadius: 1.5, borderColor: colors.border, overflow: 'hidden', boxShadow: 'none' }}>
         <Box sx={{ px: 2, pt: 2, display: 'flex', alignItems: 'flex-start', justifyContent: 'space-between', gap: 2 }}>
           <Box sx={{ minWidth: 0 }}>
-            <Typography sx={{ color: colors.text, fontWeight: 600, fontSize: '0.9375rem', lineHeight: 1.3 }}>{title}</Typography>
+            <Typography component="h2" id={chartTitleId} sx={{ color: colors.text, fontWeight: 600, fontSize: '0.9375rem', lineHeight: 1.3 }}>{title}</Typography>
             {subtitle && (
               <Typography sx={{ color: colors.muted, fontSize: '0.8rem', lineHeight: 1.4, mt: 0.5 }}>{subtitle}</Typography>
             )}
@@ -391,13 +398,14 @@ const ChartPanel: React.FC<{
             </IconButton>
           </Tooltip>
         </Box>
-        <ChartPlot data={data} lines={lines} dateFormatter={dateFormatter} />
+        <ChartPlot data={data} lines={lines} labelledBy={chartTitleId} dateFormatter={dateFormatter} />
         {renderSeriesValues(showSeriesValues ? data : null, lines)}
       </Paper>
 
       <Dialog
         open={expanded}
         onClose={() => setExpanded(false)}
+        aria-labelledby={dialogTitleId}
         fullWidth
         maxWidth={false}
         slotProps={{ paper: { sx: {
@@ -411,8 +419,8 @@ const ChartPanel: React.FC<{
           overflow: 'hidden',
         } } }}
       >
-        <DialogTitle sx={{ px: { xs: 2, md: 3 }, py: 1, display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 2, color: colors.text, borderBottom: `1px solid ${colors.border}`, textTransform: 'none' }}>
-          <Typography component="h2" sx={{ color: colors.text, fontSize: '1.2rem', fontWeight: 600, lineHeight: 1.3, textTransform: 'none', overflowWrap: 'anywhere' }}>{title}</Typography>
+        <DialogTitle component="div" sx={{ px: { xs: 2, md: 3 }, py: 1, display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 2, color: colors.text, borderBottom: `1px solid ${colors.border}`, textTransform: 'none' }}>
+          <Typography component="h2" id={dialogTitleId} sx={{ color: colors.text, fontSize: '1.2rem', fontWeight: 600, lineHeight: 1.3, textTransform: 'none', overflowWrap: 'anywhere' }}>{title}</Typography>
           <IconButton aria-label="Закрыть график" onClick={() => setExpanded(false)} sx={{ width: '3rem', height: '3rem', flexShrink: 0, color: colors.muted }}>
             <CloseIcon sx={{ fontSize: 20 }} />
           </IconButton>
@@ -473,6 +481,7 @@ const ChartPanel: React.FC<{
             <ChartPlot
               data={expandedData}
               lines={expandedLines}
+              labelledBy={dialogTitleId}
               flexible
               dateFormatter={curveHistory ? (value) => value : dateFormatter}
               emptyText={curveHistory ? 'Нет снимков кривой в выбранном диапазоне' : 'Нет наблюдений в выбранном диапазоне'}
@@ -634,13 +643,13 @@ export const MacroDashboard: React.FC = () => {
 
   return (
     <Box sx={{ width: '100%', maxWidth: '80rem', mx: 'auto', px: { xs: 2, md: 4 }, py: { xs: 2, md: 3 } }}>
-      <Stack direction="row" alignItems="flex-start" justifyContent="space-between" gap={2} sx={{ mb: { xs: 2, sm: 3 } }}>
+      <Stack direction="row" alignItems="flex-start" justifyContent="space-between" gap={{ xs: 1, sm: 2 }} sx={{ mb: { xs: 2, sm: 3 } }}>
         <Stack direction="row" alignItems="center" gap={{ xs: 1.5, sm: 2 }} sx={{ minWidth: 0 }}>
-          <Box aria-hidden sx={{ width: { xs: '2.5rem', sm: '2.75rem' }, height: { xs: '2.5rem', sm: '2.75rem' }, flexShrink: 0, display: 'grid', placeItems: 'center', borderRadius: 1.5, bgcolor: '#eaf3ff', color: colors.blue }}>
-            <InsightsOutlinedIcon sx={{ fontSize: { xs: 20, sm: 22 } }} />
+          <Box aria-hidden sx={{ width: '2.75rem', height: '2.75rem', flexShrink: 0, display: { xs: 'none', sm: 'grid' }, placeItems: 'center', borderRadius: 1.5, bgcolor: '#eaf3ff', color: colors.blue }}>
+            <InsightsOutlinedIcon sx={{ fontSize: 22 }} />
           </Box>
           <Box sx={{ minWidth: 0 }}>
-            <Typography component="h1" sx={{ color: colors.text, fontWeight: 700, fontSize: { xs: '1.4rem', md: '1.6rem' }, lineHeight: 1.2 }}>
+            <Typography component="h1" sx={{ color: colors.text, fontWeight: 700, fontSize: { xs: '1.4rem', md: '1.6rem' }, lineHeight: 1.2, overflowWrap: 'anywhere' }}>
               Макроэкономический обзор
             </Typography>
             <Typography sx={{ display: { xs: 'none', sm: 'block' }, color: colors.muted, fontSize: '0.875rem', lineHeight: 1.4, mt: 0.5 }}>
@@ -649,7 +658,7 @@ export const MacroDashboard: React.FC = () => {
           </Box>
         </Stack>
         <Tooltip title="Обновить данные">
-          <span>
+          <Box component="span" sx={{ flexShrink: 0 }}>
             <IconButton
               aria-label="Обновить макроэкономические данные"
               onClick={() => void load(true)}
@@ -658,7 +667,7 @@ export const MacroDashboard: React.FC = () => {
             >
               {refreshing ? <CircularProgress size={20} /> : <RefreshIcon sx={{ fontSize: 20 }} />}
             </IconButton>
-          </span>
+          </Box>
         </Tooltip>
       </Stack>
 

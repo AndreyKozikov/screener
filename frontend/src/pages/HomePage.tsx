@@ -45,7 +45,7 @@ import { refreshFloatersData } from '../api/edisclosure';
 import { refreshZerocuponData } from '../api/zerocupon';
 import { refreshRatingsData } from '../api/rating';
 import { refreshRuoniaData } from '../api/ruonia';
-import { fetchForecastDates, uploadForecastPdf } from '../api/forecast';
+import { uploadForecastPdf } from '../api/forecast';
 import { refreshEmitentsData } from '../api/emitent';
 import { refreshTradingHistory } from '../api/tradingHistory';
 import { getDashboardRates, type MacroRatesResponse } from '../api/dashboard';
@@ -130,8 +130,6 @@ export const HomePage: React.FC = () => {
   const [dashboardRates, setDashboardRates] = useState<MacroRatesResponse | null>(null);
   const [isLoadingDashboardRates, setIsLoadingDashboardRates] = useState(false);
 
-  /** Список дат прогнозов (YYYY-MM-DD), загружается при входе в комнату «Прогнозы», передаётся в ForecastTable чтобы не дублировать запрос */
-  const [availableForecastDates, setAvailableForecastDates] = useState<string[] | null>(null);
 
   useEffect(() => {
     if (!refreshDialogRequested) return;
@@ -200,20 +198,6 @@ export const HomePage: React.FC = () => {
     loadDashboardRates();
   }, []);
 
-  // Запрос дат среднесрочных прогнозов при переходе в комнату «Прогнозы» (один раз; список передаётся в ForecastTable)
-  useEffect(() => {
-    if (currentTab !== 2) return;
-    const loadForecastDates = async () => {
-      try {
-        const forecastDates = await fetchForecastDates();
-        setAvailableForecastDates(forecastDates ?? []);
-      } catch (error) {
-        console.error('Failed to load forecast dates:', error);
-        setAvailableForecastDates([]);
-      }
-    };
-    void loadForecastDates();
-  }, [currentTab]);
 
   const handleRefreshDataClick = () => {
     setIsRefreshDialogOpen(true);
@@ -1025,7 +1009,7 @@ export const HomePage: React.FC = () => {
                     
                     {forecastSubView === 'forecast' && (
                       <Box sx={{ flexGrow: 1, minHeight: 0 }}>
-                        <ForecastTable initialDates={availableForecastDates} />
+                        <ForecastTable />
                       </Box>
                     )}
                     

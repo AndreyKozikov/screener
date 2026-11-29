@@ -1,6 +1,7 @@
 import React, { useEffect, useMemo, useState, useCallback } from 'react';
 import { AgGridReact } from 'ag-grid-react';
-import type { ColDef } from 'ag-grid-community';
+import { RowAutoHeightModule } from 'ag-grid-community';
+import type { ColDef, GridSizeChangedEvent } from 'ag-grid-community';
 import '../bonds/registerGridModules';
 import 'ag-grid-community/styles/ag-grid.css';
 import 'ag-grid-community/styles/ag-theme-material.css';
@@ -17,6 +18,7 @@ import {
   MenuItem,
   FormControl,
   InputLabel,
+  Alert,
 } from '@mui/material';
 import DownloadIcon from '@mui/icons-material/Download';
 import AssessmentIcon from '@mui/icons-material/Assessment';
@@ -54,6 +56,7 @@ const glassControlSx: SxProps<Theme> = {
   '& .MuiInputLabel-root': { color: '#3E5577', fontWeight: 500 },
   '& .MuiInputLabel-root.Mui-focused': { color: '#1769E8' },
   '& .MuiOutlinedInput-root': {
+    minHeight: 44,
     borderRadius: '999px',
     color: '#10264A',
     fontWeight: 600,
@@ -82,6 +85,7 @@ const glassMenuSx: SxProps<Theme> = {
 };
 
 const glassButtonSx: SxProps<Theme> = {
+  minHeight: 44,
   borderRadius: '999px',
   px: 2.25,
   textTransform: 'none',
@@ -103,92 +107,100 @@ const glassButtonSx: SxProps<Theme> = {
 
 const INDICATOR_CELL_STYLE = { fontWeight: 500, borderRight: '1px solid rgba(120, 150, 200, 0.28)' };
 
-export interface ForecastTableProps {
-  /** Если передан (массив из комнаты «Прогнозы»), запрос /forecast/dates не выполняется */
-  initialDates?: string[] | null;
-}
+const YEAR_COLUMN_WIDTH = 104;
+const FORECAST_DATE_LABEL = 'Дата заседания';
+const FORECAST_GRID_MODULES = [RowAutoHeightModule];
 
-/**
- * ForecastTable Component
- *
- * Displays Bank of Russia forecast data in tables with date selection
- */
-export const ForecastTable: React.FC<ForecastTableProps> = ({ initialDates }) => {
-  const [data, setData] = useState<ForecastData | null>(null);
-  const [availableDates, setAvailableDates] = useState<string[]>([]);
-  const [selectedDate, setSelectedDate] = useState<string>('');
-  const [isLoading, setIsLoading] = useState(false);
-  const [error, setError] = useState<string | null>(null);
+const fitIndicatorColumn = ({ api, clientWidth }: GridSizeChangedEvent) => {
+  if (!clientWidth) return;
+  // Оставляем место для первого столбца с годом и вертикальной полосы прокрутки.
+  const width = Math.max(56, Math.min(400, Math.round(clientWidth * 0.57), clientWidth - YEAR_COLUMN_WIDTH - 20));
+  api.setColumnWidths([{ key: 'indicator', newWidth: width }]);
+};
 
-  // Использовать переданные даты или загрузить при монтировании (без дублирования запроса из комнаты Прогнозы)
+type ForecastSelection = { date: string };
+type ForecastResult =
+  | { selection: ForecastSelection; data: ForecastData }
+  | { selection: ForecastSelection; error: string };
+
+export const ForecastTable: React.FC = () => {
+  const [datesResult, setDatesResult] = useState<{ dates: string[] } | { error: string } | null>(null);
+  const [datesAttempt, setDatesAttempt] = useState(0);
+  const [selection, setSelection] = useState<ForecastSelection | null>(null);
+  const [forecastResult, setForecastResult] = useState<ForecastResult | null>(null);
+  const [isDownloading, setIsDownloading] = useState(false);
+  const [failedDownload, setFailedDownload] = useState<ForecastSelection | null>(null);
+
+  const availableDates = datesResult && 'dates' in datesResult ? datesResult.dates : [];
+  const selectedDate = selection?.date ?? '';
+  const currentForecast = forecastResult?.selection === selection ? forecastResult : null;
+  const data = currentForecast && 'data' in currentForecast ? currentForecast.data : null;
+  const datesError = datesResult && 'error' in datesResult ? datesResult.error : null;
+  const forecastError = currentForecast && 'error' in currentForecast ? currentForecast.error : null;
+  const isLoading = !datesResult || (selection !== null && !currentForecast);
+  const hasDownloadError = failedDownload !== null && failedDownload === selection;
+
   useEffect(() => {
-    if (initialDates != null) {
-      const list = Array.isArray(initialDates) ? initialDates : [];
-      setAvailableDates(list);
-      setSelectedDate(list.length > 0 ? list[0] : '');
-      setError(null);
-      return;
-    }
+    let ignore = false;
     const loadDates = async () => {
       try {
         const dates = await fetchForecastDates();
-        const list = Array.isArray(dates) ? dates : [];
-        setAvailableDates(list);
-        if (list.length > 0) {
-          setSelectedDate(list[0]);
-        }
-      } catch (err) {
-        console.error('Error loading forecast dates:', err);
-        if (err instanceof Error) {
-          setError(err.message);
-        } else {
-          setError('Не удалось загрузить список дат');
-        }
+        if (ignore) return;
+        setDatesResult({ dates });
+        setSelection(dates.length ? { date: dates[0] } : null);
+      } catch (error) {
+        if (ignore) return;
+        console.error('Не удалось загрузить список дат прогнозов', error);
+        setDatesResult({ error: 'Не удалось загрузить даты заседаний.' });
       }
     };
     void loadDates();
-  }, [initialDates]);
+    return () => { ignore = true; };
+  }, [datesAttempt]);
 
-  // Load data when date changes
   useEffect(() => {
-    if (!selectedDate) return;
+    if (!selection) return;
 
+    let ignore = false;
     const loadData = async () => {
       try {
-        setIsLoading(true);
-        setError(null);
-        const forecastData = await fetchForecastData(selectedDate);
-        setData(forecastData);
-      } catch (err) {
-        console.error('Error loading forecast data:', err);
-        if (err instanceof Error) {
-          setError(err.message);
-        } else {
-          setError('Не удалось загрузить данные прогноза');
+        const forecastData = await fetchForecastData(selection.date);
+        if (ignore) return;
+        if (forecastData.date !== selection.date) {
+          throw new Error('Получен прогноз за другую дату');
         }
-      } finally {
-        setIsLoading(false);
+        setForecastResult({ selection, data: forecastData });
+      } catch (error) {
+        if (ignore) return;
+        console.error('Не удалось загрузить данные прогноза', error);
+        setForecastResult({ selection, error: 'Не удалось загрузить прогноз за выбранную дату.' });
       }
     };
-
     void loadData();
-  }, [selectedDate]);
+    return () => { ignore = true; };
+  }, [selection]);
 
   const handleDownload = useCallback(async () => {
-    if (!selectedDate) return;
+    if (!selection || !data || isDownloading) return;
 
+    setIsDownloading(true);
+    setFailedDownload(null);
     try {
-      await downloadForecastJson([selectedDate]);
-    } catch (err) {
-      if (err instanceof Error) {
-        setError(err.message);
-      } else {
-        setError('Не удалось скачать файл');
-      }
+      await downloadForecastJson([selection.date]);
+    } catch (error) {
+      console.error('Не удалось скачать прогноз', error);
+      setFailedDownload(selection);
+    } finally {
+      setIsDownloading(false);
     }
-  }, [selectedDate]);
+  }, [selection, data, isDownloading]);
 
-  // Format date for display
+  const retryDates = () => {
+    setDatesResult(null);
+    setDatesAttempt((attempt) => attempt + 1);
+  };
+
+  // Формат даты в заголовке и списке заседаний.
   const formatDateDisplay = (dateStr: string): string => {
     const date = new Date(dateStr);
     const months = [
@@ -198,7 +210,7 @@ export const ForecastTable: React.FC<ForecastTableProps> = ({ initialDates }) =>
     return `${date.getDate()} ${months[date.getMonth()]} ${date.getFullYear()} года`;
   };
 
-  // Generate column definitions for main indicators table
+  // Столбцы основных параметров прогноза.
   const mainIndicatorsColumns = useMemo<ColDef[]>(() => {
     if (!data || !data.data.основные_показатели.length) return [];
 
@@ -209,7 +221,8 @@ export const ForecastTable: React.FC<ForecastTableProps> = ({ initialDates }) =>
       {
         field: 'indicator',
         headerName: 'Показатель',
-        width: 400,
+        initialWidth: 120,
+        minWidth: 56,
         pinned: 'left',
         sortable: false,
         filter: false,
@@ -225,7 +238,7 @@ export const ForecastTable: React.FC<ForecastTableProps> = ({ initialDates }) =>
       cols.push({
         field: `year_${year}`,
         headerName: String(year),
-        width: 150,
+        width: YEAR_COLUMN_WIDTH,
         sortable: false,
         filter: false,
         cellStyle: { textAlign: 'center' },
@@ -237,7 +250,7 @@ export const ForecastTable: React.FC<ForecastTableProps> = ({ initialDates }) =>
     return cols;
   }, [data]);
 
-  // Generate row data for main indicators table
+  // Строки основных параметров прогноза.
   const mainIndicatorsRows = useMemo(() => {
     if (!data || !data.data.основные_показатели.length) return [];
 
@@ -245,9 +258,9 @@ export const ForecastTable: React.FC<ForecastTableProps> = ({ initialDates }) =>
     const indicators = data.data.основные_показатели;
     const years = [...new Set(indicators.map(ind => ind.год))].sort();
 
-    const rows: Record<string, any>[] = [];
+    const rows: Record<string, string>[] = [];
 
-    // Get all indicator keys (excluding 'год')
+    // Собираем показатели всех лет.
     const indicatorKeys = new Set<string>();
     indicators.forEach(ind => {
       Object.keys(ind).forEach(key => {
@@ -260,7 +273,7 @@ export const ForecastTable: React.FC<ForecastTableProps> = ({ initialDates }) =>
     indicatorKeys.forEach(key => {
       if (!names[key]) return;
 
-      const row: Record<string, any> = {
+      const row: Record<string, string> = {
         indicator: names[key],
       };
 
@@ -291,7 +304,7 @@ export const ForecastTable: React.FC<ForecastTableProps> = ({ initialDates }) =>
     return rows;
   }, [data]);
 
-  // Generate column definitions for balance table
+  // Столбцы показателей платёжного баланса.
   const balanceColumns = useMemo<ColDef[]>(() => {
     if (!data || !data.data.платёжный_баланс.length) return [];
 
@@ -302,7 +315,8 @@ export const ForecastTable: React.FC<ForecastTableProps> = ({ initialDates }) =>
       {
         field: 'indicator',
         headerName: 'Показатель',
-        width: 500,
+        initialWidth: 120,
+        minWidth: 56,
         pinned: 'left',
         sortable: false,
         filter: false,
@@ -318,7 +332,7 @@ export const ForecastTable: React.FC<ForecastTableProps> = ({ initialDates }) =>
       cols.push({
         field: `year_${year}`,
         headerName: String(year),
-        width: 150,
+        width: YEAR_COLUMN_WIDTH,
         sortable: false,
         filter: false,
         cellStyle: { textAlign: 'center' },
@@ -330,7 +344,7 @@ export const ForecastTable: React.FC<ForecastTableProps> = ({ initialDates }) =>
     return cols;
   }, [data]);
 
-  // Generate row data for balance table
+  // Строки показателей платёжного баланса.
   const balanceRows = useMemo(() => {
     if (!data || !data.data.платёжный_баланс.length) return [];
 
@@ -338,7 +352,7 @@ export const ForecastTable: React.FC<ForecastTableProps> = ({ initialDates }) =>
     const indicators = data.data.платёжный_баланс;
     const years = [...new Set(indicators.map(ind => ind.год))].sort();
 
-    const rows: Record<string, any>[] = [];
+    const rows: Record<string, string>[] = [];
 
     const indicatorKeys = new Set<string>();
     indicators.forEach(ind => {
@@ -352,7 +366,7 @@ export const ForecastTable: React.FC<ForecastTableProps> = ({ initialDates }) =>
     indicatorKeys.forEach(key => {
       if (!names[key]) return;
 
-      const row: Record<string, any> = {
+      const row: Record<string, string> = {
         indicator: names[key],
       };
 
@@ -387,7 +401,7 @@ export const ForecastTable: React.FC<ForecastTableProps> = ({ initialDates }) =>
 
   return (
     <Box sx={{ display: 'flex', flexDirection: 'column', height: '100%', gap: { xs: 1.5, md: 2 }, color: '#10264A' }}>
-      {/* Header with date selection and export */}
+      {/* Выбор заседания и скачивание прогноза */}
       <Paper elevation={0} sx={{ ...glassPanelSx, px: { xs: 2, md: 3 }, py: { xs: 1.5, md: 2 } }}>
         <Stack direction="row" spacing={2} alignItems="center" flexWrap="wrap" useFlexGap>
           <Box
@@ -420,14 +434,13 @@ export const ForecastTable: React.FC<ForecastTableProps> = ({ initialDates }) =>
               </Typography>
             )}
           </Box>
-          <FormControl size="small" sx={{ minWidth: 230, ml: { xs: 0, sm: 'auto' }, ...glassControlSx }}>
-            <InputLabel id="forecast-date-select-label">Выберите дату</InputLabel>
+          <FormControl size="small" disabled={!availableDates.length} sx={{ width: 230, maxWidth: '100%', ml: { xs: 0, sm: 'auto' }, ...glassControlSx }}>
+            <InputLabel id="forecast-date-select-label">{FORECAST_DATE_LABEL}</InputLabel>
             <Select
               labelId="forecast-date-select-label"
-              key={availableDates.length > 0 ? availableDates[0] : 'empty'}
               value={selectedDate}
-              onChange={(e) => setSelectedDate(e.target.value)}
-              label="Выберите дату"
+              onChange={(e) => setSelection({ date: e.target.value })}
+              label={FORECAST_DATE_LABEL}
               MenuProps={{ PaperProps: { sx: glassMenuSx } }}
             >
               {availableDates.map(date => (
@@ -437,24 +450,35 @@ export const ForecastTable: React.FC<ForecastTableProps> = ({ initialDates }) =>
               ))}
             </Select>
           </FormControl>
-          <Button
-            variant="outlined"
-            startIcon={<DownloadIcon />}
-            onClick={handleDownload}
-            disabled={isLoading || !data}
-            sx={glassButtonSx}
-          >
-            Экспорт в JSON
-          </Button>
+          <Stack alignItems="center">
+            <Button
+              variant="outlined"
+              startIcon={<DownloadIcon />}
+              onClick={handleDownload}
+              disabled={!data || isDownloading}
+              aria-describedby="forecast-download-format"
+              sx={glassButtonSx}
+            >
+              {isDownloading ? 'Скачиваем прогноз…' : 'Скачать прогноз'}
+            </Button>
+            <Typography id="forecast-download-format" variant="caption" color="#3E5577">
+              Файл .json
+            </Typography>
+          </Stack>
         </Stack>
+        {hasDownloadError && (
+          <Alert severity="error" sx={{ mt: 1.5 }}>
+            Не удалось скачать прогноз. Попробуйте ещё раз.
+          </Alert>
+        )}
       </Paper>
 
-      {/* Tables */}
-      {error && <ErrorMessage message={error} />}
+      {datesError && <ErrorMessage message={datesError} onRetry={retryDates} />}
+      {forecastError && <ErrorMessage message={forecastError} onRetry={() => setSelection({ date: selectedDate })} />}
       {isLoading && <LoadingSpinner />}
-      {!isLoading && !error && data && (
+      {data && (
         <Box sx={{ display: 'flex', flexDirection: { xs: 'column', lg: 'row' }, gap: { xs: 1.5, md: 2.5 }, flexGrow: 1, minHeight: 0 }}>
-          {/* Main Indicators Table */}
+          {/* Основные параметры прогноза */}
           <Card elevation={0} sx={{ ...glassPanelSx, flex: 1, display: 'flex', flexDirection: 'column', minHeight: { xs: 360, lg: 0 } }}>
             <CardContent sx={{ display: 'flex', flexDirection: 'column', flex: 1, minHeight: 0, p: { xs: 1.5, md: 2.25 }, '&:last-child': { pb: { xs: 1.5, md: 2.25 } } }}>
               <Typography component="h3" sx={tableTitleSx}>
@@ -462,9 +486,11 @@ export const ForecastTable: React.FC<ForecastTableProps> = ({ initialDates }) =>
               </Typography>
               <Box sx={{ width: '100%', flex: 1, minHeight: 0, height: '100%' }}>
                 <AgGridReact
+                  modules={FORECAST_GRID_MODULES}
                   rowData={mainIndicatorsRows}
                   columnDefs={mainIndicatorsColumns}
                   defaultColDef={defaultColDef}
+                  onGridSizeChanged={fitIndicatorColumn}
                   headerHeight={64}
                   animateRows={true}
                   domLayout="normal"
@@ -475,7 +501,7 @@ export const ForecastTable: React.FC<ForecastTableProps> = ({ initialDates }) =>
             </CardContent>
           </Card>
 
-          {/* Balance Table */}
+          {/* Показатели платёжного баланса */}
           <Card elevation={0} sx={{ ...glassPanelSx, flex: 1, display: 'flex', flexDirection: 'column', minHeight: { xs: 360, lg: 0 } }}>
             <CardContent sx={{ display: 'flex', flexDirection: 'column', flex: 1, minHeight: 0, p: { xs: 1.5, md: 2.25 }, '&:last-child': { pb: { xs: 1.5, md: 2.25 } } }}>
               <Typography component="h3" sx={tableTitleSx}>
@@ -483,9 +509,11 @@ export const ForecastTable: React.FC<ForecastTableProps> = ({ initialDates }) =>
               </Typography>
               <Box sx={{ width: '100%', flex: 1, minHeight: 0, height: '100%' }}>
                 <AgGridReact
+                  modules={FORECAST_GRID_MODULES}
                   rowData={balanceRows}
                   columnDefs={balanceColumns}
                   defaultColDef={defaultColDef}
+                  onGridSizeChanged={fitIndicatorColumn}
                   headerHeight={64}
                   animateRows={true}
                   domLayout="normal"
@@ -497,8 +525,8 @@ export const ForecastTable: React.FC<ForecastTableProps> = ({ initialDates }) =>
           </Card>
         </Box>
       )}
-      {!isLoading && !error && !data && (
-        <EmptyState message="Нет данных для отображения" />
+      {!isLoading && !datesError && !forecastError && !data && (
+        <EmptyState message="Доступных прогнозов пока нет" />
       )}
     </Box>
   );
