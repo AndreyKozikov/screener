@@ -1,0 +1,9 @@
+[Unit]
+Description=Update Bonds Screener inflation data on 1 and 15 at 09:30 Moscow time
+
+[Timer]
+OnCalendar=*-*-01,15 09:30:00 Europe/Moscow
+Unit=bondsscreener-data-update@inflation.service
+
+[Install]
+WantedBy=timers.target

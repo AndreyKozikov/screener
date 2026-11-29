@@ -18,6 +18,10 @@ emitent_events_json_dir = "../backend/app/data/events"
 page_url = "https://cbr.ru/statistics/ddkp/inflationary_expectations/"
 timeout_seconds = 30
 
+[inflation_data]
+page_url = "https://cbr.ru/statistics/ddkp/aipd/"
+timeout_seconds = 30
+
 [ipc]
 page_url = "https://rosstat.gov.ru/statistics/price"
 timeout_seconds = 30

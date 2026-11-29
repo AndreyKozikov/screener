@@ -24,9 +24,10 @@ UPDATE_TIMERS=(
     bondsscreener-data-update-zerocupon.timer
     bondsscreener-data-update-ruonia.timer
     bondsscreener-data-update-inflation-expectations.timer
+    bondsscreener-data-update-inflation.timer
     bondsscreener-data-update-ipc.timer
 )
-UPDATE_TASKS=(bonds coupons ratings emitents trading_history currency keyrate zerocupon ruonia inflation_expectations ipc)
+UPDATE_TASKS=(bonds coupons ratings emitents trading_history currency keyrate zerocupon ruonia inflation_expectations inflation ipc)
 RENDERED_UNITS=()
 cleanup_rendered_units() {
     for rendered in "${RENDERED_UNITS[@]}"; do
@@ -112,6 +113,7 @@ UPDATE_UNIT_FILES=(
     bondsscreener-data-update-zerocupon.timer
     bondsscreener-data-update-ruonia.timer
     bondsscreener-data-update-inflation-expectations.timer
+    bondsscreener-data-update-inflation.timer
     bondsscreener-data-update-ipc.timer
 )
 for unit in "${UPDATE_UNIT_FILES[@]}"; do

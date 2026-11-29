@@ -567,7 +567,7 @@ export const RefreshDataDialog: React.FC<RefreshDataDialogProps> = ({
                       Файл данных по инфляции (.xlsx):
                     </Typography>
                     <Typography variant="caption" color="text.secondary" sx={{ display: 'block', mb: 1 }}>
-                      Выберите Excel-файл с данными по инфляции либо укажите прямую ссылку на файл. Сервис сам скачает файл по ссылке и удалит его после обработки.
+                      Выберите Excel-файл с данными по инфляции либо укажите прямую ссылку на файл. Ссылку на актуальный файл можно взять на странице Банка России «Аналитические показатели ценовой динамики» в пункте «Оценки трендовой инфляции и модифицированных показателей базовой инфляции»: https://cbr.ru/statistics/ddkp/aipd/. Сервис сам скачает файл по ссылке и удалит его после обработки.
                     </Typography>
                     <Box sx={{ display: 'flex', alignItems: 'center', gap: 1.5, flexWrap: 'wrap' }}>
                       <input
@@ -618,7 +618,7 @@ export const RefreshDataDialog: React.FC<RefreshDataDialogProps> = ({
                       <TextField
                         size="small"
                         fullWidth
-                        placeholder="https://example.com/inflation_data.xlsx"
+                        placeholder="https://cbr.ru/Content/Document/File/108633/est_infl.xlsx"
                         value={inflationUrl}
                         onChange={(e) => handleInflationUrlChange(e.target.value)}
                         disabled={isRefreshing || !!inflationFile}

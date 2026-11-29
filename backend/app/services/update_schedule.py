@@ -54,6 +54,7 @@ _TIME_RE = re.compile(
     r"^(?P<hour>\d{1,2})(?:/(?P<step>\d+))?:(?P<minute>\d{2})(?::(?P<second>\d{2}))?$"
 )
 _DAY_RANGE_RE = re.compile(r"^\*-\*-(?P<start>\d{1,2})\.\.(?P<end>\d{1,2})$")
+_DAY_LIST_RE = re.compile(r"^\*-\*-(?P<days>\d{1,2}(?:,\d{1,2})+)$")
 
 
 @dataclass(frozen=True)
@@ -123,6 +124,11 @@ SCHEDULED_UPDATES: tuple[ScheduledUpdate, ...] = (
         "bondsscreener-data-update-inflation-expectations.timer",
         "bondsscreener-data-update@inflation_expectations.service",
     ),
+    ScheduledUpdate(
+        "inflation",
+        "bondsscreener-data-update-inflation.timer",
+        "bondsscreener-data-update@inflation.service",
+    ),
 )
 
 
@@ -183,6 +189,10 @@ def _describe_day(day: str) -> Optional[str]:
     match = _DAY_RANGE_RE.match(text)
     if match is not None:
         return f"{match.group('start')}–{match.group('end')} числа"
+    match = _DAY_LIST_RE.match(text)
+    if match is not None:
+        days = [part.lstrip("0") or "0" for part in match.group("days").split(",")]
+        return f"{', '.join(days)} числа"
     weekdays = [part.strip().lower() for part in text.split(",") if part.strip()]
     if weekdays and all(part in _WEEKDAY_LABELS for part in weekdays):
         return ", ".join(_WEEKDAY_LABELS[part] for part in weekdays)

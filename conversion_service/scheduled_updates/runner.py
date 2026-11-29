@@ -73,6 +73,7 @@ _SCHEDULED_TASK_IDS = {
     "ruonia": "ruonia",
     "keyrate": "keyrate",
     "inflation_expectations": "inflation-expectations",
+    "inflation": "inflation",
     "ipc": "ipc",
 }
 
@@ -439,6 +440,12 @@ def _run(task: str) -> Any:
         )
 
         return asyncio.run(get_inflation_expectations_update_service().run())
+    if task == "inflation":
+        from conversion_service.app.services.inflation_data_update_service import (
+            get_inflation_data_update_service,
+        )
+
+        return asyncio.run(get_inflation_data_update_service().run())
     if task == "ipc":
         from conversion_service.app.services.ipc_update_service import get_ipc_update_service
 
@@ -547,6 +554,7 @@ def main() -> int:
             "ruonia",
             "keyrate",
             "inflation_expectations",
+            "inflation",
             "ipc",
         ),
     )

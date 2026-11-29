@@ -61,6 +61,12 @@ class DescribeScheduleTests(unittest.TestCase):
             "20–30 числа в 18:00",
         )
 
+    def test_day_list(self) -> None:
+        self.assertEqual(
+            describe_schedule("*-*-01,15 09:30:00 Europe/Moscow"),
+            "1, 15 числа в 09:30",
+        )
+
     def test_daily(self) -> None:
         self.assertEqual(
             describe_schedule("*-*-* 03:00:00 Europe/Moscow"),

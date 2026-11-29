@@ -60,6 +60,16 @@ class ScheduledUpdateRunnerTests(unittest.TestCase):
         self.assertEqual(_run("emitents"), result)
         get_service.return_value.update_emitents_data.assert_awaited_once_with(None)
 
+    @patch(
+        "conversion_service.app.services.inflation_data_update_service.get_inflation_data_update_service"
+    )
+    def test_run_dispatches_inflation_update(self, get_service):
+        result = {"status": "completed", "action": "updated"}
+        get_service.return_value.run = AsyncMock(return_value=result)
+
+        self.assertEqual(_run("inflation"), result)
+        get_service.return_value.run.assert_awaited_once_with()
+
     @patch("conversion_service.scheduled_updates.runner.DataUpdateRunsRepository")
     def test_journal_records_success(self, repository_cls):
         repository = repository_cls.return_value
