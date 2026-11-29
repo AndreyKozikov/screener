@@ -1,6 +1,6 @@
 import React from 'react';
 import { ThemeProvider, CssBaseline, Box, Typography } from '@mui/material';
-import { BrowserRouter, Route, Routes, useLocation } from 'react-router-dom';
+import { BrowserRouter, Navigate, Route, Routes, useLocation } from 'react-router-dom';
 import { theme } from './theme/theme';
 import { ErrorBoundary } from './components/common/ErrorBoundary';
 import { AdminCapabilitiesProvider } from './contexts/AdminCapabilitiesProvider';
@@ -13,7 +13,6 @@ const SettingsPage = React.lazy(() => import('./pages/SettingsPage').then(({ Set
 const AdminPage = React.lazy(() => import('./pages/AdminPage').then(({ AdminPage: page }) => ({ default: page })));
 const AgentLogsAdminPage = React.lazy(() => import('./pages/AgentLogsAdminPage').then(({ AgentLogsAdminPage: page }) => ({ default: page })));
 const DataUpdatesAdminPage = React.lazy(() => import('./pages/DataUpdatesAdminPage').then(({ DataUpdatesAdminPage: page }) => ({ default: page })));
-const UpdateScheduleAdminPage = React.lazy(() => import('./pages/UpdateScheduleAdminPage').then(({ UpdateScheduleAdminPage: page }) => ({ default: page })));
 const BondDetails = React.lazy(() => import('./components/bonds/BondDetails').then(m => ({default: m.BondDetails})));
 const BondPreview = React.lazy(() => import('./components/bonds/BondPreview'));
 
@@ -32,7 +31,7 @@ function AppRoutes() {
                 <Route path="/admin" element={<AdminPage />} />
                 <Route path="/admin/agent-logs" element={<AgentLogsAdminPage />} />
           <Route path="/admin/data-updates" element={<DataUpdatesAdminPage />} />
-          <Route path="/admin/update-schedule" element={<UpdateScheduleAdminPage />} />
+          <Route path="/admin/update-schedule" element={<Navigate to="/admin/data-updates" replace />} />
               </Routes>
     {background && <React.Suspense fallback={null}><Routes>
       <Route path="/bonds/:id/preview" element={<BondPreview />} />

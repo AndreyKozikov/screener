@@ -14,7 +14,6 @@ import AdminPanelSettingsOutlinedIcon from '@mui/icons-material/AdminPanelSettin
 import ArticleOutlinedIcon from '@mui/icons-material/ArticleOutlined';
 import ArrowForwardRoundedIcon from '@mui/icons-material/ArrowForwardRounded';
 import FactCheckOutlinedIcon from '@mui/icons-material/FactCheckOutlined';
-import EventRepeatOutlinedIcon from '@mui/icons-material/EventRepeatOutlined';
 import HomeOutlinedIcon from '@mui/icons-material/HomeOutlined';
 import ManageSearchOutlinedIcon from '@mui/icons-material/ManageSearchOutlined';
 import SettingsSuggestOutlinedIcon from '@mui/icons-material/SettingsSuggestOutlined';
@@ -175,21 +174,11 @@ export const AdminPage: React.FC = () => {
           {canRefreshData && (
             <AdminActionCard
               icon={<FactCheckOutlinedIcon />}
-              title="Результаты обновлений"
-              description="Смотрите, когда последний раз обновлялся каждый источник, какие обновления завершились ошибкой, и открывайте лог конкретного запуска."
-              actionLabel="Смотреть статусы"
+              title="Статусы и расписание обновлений"
+              description="Смотрите последний статус каждого источника, его лог, а также автоматизацию, график и время следующего запуска в одной таблице."
+              actionLabel="Открыть обновления"
               accent="#2E7D32"
               onClick={() => navigate('/admin/data-updates')}
-            />
-          )}
-          {canRefreshData && (
-            <AdminActionCard
-              icon={<EventRepeatOutlinedIcon />}
-              title="Расписание обновлений"
-              description="Смотрите, какие источники обновляются автоматически, по какому графику и когда запланирован следующий запуск."
-              actionLabel="Открыть расписание"
-              accent="#0F766E"
-              onClick={() => navigate('/admin/update-schedule')}
             />
           )}
           {canManageSettings && (
