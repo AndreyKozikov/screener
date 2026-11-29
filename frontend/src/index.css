@@ -1,7 +1,7 @@
 :root {
   --app-font-family: "Source Sans 3 Variable", "Source Sans 3", sans-serif;
   font-family: var(--app-font-family);
-  font-size: 15px;
+  font-size: 93.75%;
   letter-spacing: 0.005em;
   color: #15243d;
   background: #f4f7fd;

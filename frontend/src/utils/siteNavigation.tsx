@@ -14,8 +14,6 @@ import SmartToyIcon from '@mui/icons-material/SmartToy';
  * чтобы боковая панель сохранялась и вела себя одинаково на всех страницах.
  */
 
-export const HOME_PAGE_VIEW_STORAGE_KEY = 'bonds-screener:home-page-view';
-
 export type SiteViewMode = 'HUB' | 'TABLE';
 export type SiteForecastSubView =
   | 'macro-dashboard'
@@ -29,66 +27,28 @@ export type SiteForecastSubView =
 export type SiteComparisonSubView = 'comparison' | 'spread-analysis';
 export type SitePortfolioModule = 'HUB' | 'PORTFOLIO' | 'CALENDAR' | 'ANALYTICS' | 'DEALS';
 
-export type SavedHomePageView = {
+type HomePageView = {
   viewMode: SiteViewMode;
   currentTab: number;
-  articleSlug: string | null;
   forecastSubView: SiteForecastSubView | null;
   comparisonSubView: SiteComparisonSubView | null;
   portfolioModule: SitePortfolioModule;
 };
 
-export const DEFAULT_HOME_PAGE_VIEW: SavedHomePageView = {
+const DEFAULT_HOME_PAGE_VIEW: HomePageView = {
   viewMode: 'HUB',
   currentTab: 0,
-  articleSlug: null,
   forecastSubView: null,
   comparisonSubView: null,
   portfolioModule: 'HUB',
 };
 
-const FORECAST_SUB_VIEWS: SiteForecastSubView[] = [
-  'macro-dashboard', 'zerocupon', 'forecast', 'ruonia', 'keyrate', 'inflation-expectations', 'ipc', 'sustainable-inflation',
-];
-const COMPARISON_SUB_VIEWS: SiteComparisonSubView[] = ['comparison', 'spread-analysis'];
-const PORTFOLIO_MODULES: SitePortfolioModule[] = ['HUB', 'PORTFOLIO', 'CALENDAR', 'ANALYTICS', 'DEALS'];
-
-export const readSavedHomePageView = (): SavedHomePageView => {
-  if (typeof window === 'undefined') return DEFAULT_HOME_PAGE_VIEW;
-
-  try {
-    const serializedView = window.sessionStorage.getItem(HOME_PAGE_VIEW_STORAGE_KEY);
-    if (!serializedView) return DEFAULT_HOME_PAGE_VIEW;
-
-    const savedView = JSON.parse(serializedView) as Partial<SavedHomePageView> & { blogMode?: string };
-    const storedTab = Number(savedView.currentTab);
-    const currentTab = storedTab === 5 && savedView.blogMode === 'guide' ? 6 : storedTab;
-
-    return {
-      viewMode: savedView.viewMode === 'TABLE' ? 'TABLE' : 'HUB',
-      currentTab: Number.isInteger(currentTab) && currentTab >= 0 && currentTab <= 6 ? currentTab : 0,
-      articleSlug: currentTab === 5 && typeof savedView.articleSlug === 'string' ? savedView.articleSlug : null,
-      forecastSubView: FORECAST_SUB_VIEWS.includes(savedView.forecastSubView as SiteForecastSubView)
-        ? savedView.forecastSubView as SiteForecastSubView
-        : null,
-      comparisonSubView: COMPARISON_SUB_VIEWS.includes(savedView.comparisonSubView as SiteComparisonSubView)
-        ? savedView.comparisonSubView as SiteComparisonSubView
-        : null,
-      portfolioModule: PORTFOLIO_MODULES.includes(savedView.portfolioModule as SitePortfolioModule)
-        ? savedView.portfolioModule as SitePortfolioModule
-        : DEFAULT_HOME_PAGE_VIEW.portfolioModule,
-    };
-  } catch {
-    return DEFAULT_HOME_PAGE_VIEW;
-  }
-};
-
-export const writeSavedHomePageView = (view: SavedHomePageView): void => {
-  try {
-    window.sessionStorage.setItem(HOME_PAGE_VIEW_STORAGE_KEY, JSON.stringify(view));
-  } catch {
-    // Keep the page usable when browser storage is unavailable.
-  }
+export const getSiteNavigationUrl = (id: string, articleSlug?: string | null): string => {
+  if (id === 'home') return '/';
+  if (id === 'chat') return '/agent';
+  const params = new URLSearchParams({ section: id });
+  if (id === 'blog' && articleSlug) params.set('article', articleSlug);
+  return `/?${params}`;
 };
 
 export const siteNavigationItems: SiteNavigationItem[] = [
@@ -170,15 +130,12 @@ export const isPortfolioNavigationId = (id: string): boolean =>
   id === 'portfolio' || id.startsWith('portfolio:');
 
 /**
- * Преобразует id раздела боковой панели в полное описание вида главной страницы.
- * Используется главной страницей (применение состояния) и страницей диалога
- * (запись состояния в sessionStorage перед переходом на главную).
+ * Преобразует id раздела из URL в состояние главной страницы.
  */
-export const resolveSiteNavigationTarget = (id: string): SavedHomePageView => {
-  const tab = (currentTab: number, overrides: Partial<SavedHomePageView> = {}): SavedHomePageView => ({
+export const resolveSiteNavigationTarget = (id: string): HomePageView => {
+  const tab = (currentTab: number, overrides: Partial<HomePageView> = {}): HomePageView => ({
     viewMode: 'TABLE',
     currentTab,
-    articleSlug: null,
     forecastSubView: null,
     comparisonSubView: null,
     portfolioModule: 'HUB',

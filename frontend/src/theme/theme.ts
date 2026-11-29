@@ -220,5 +220,12 @@ export const theme = createTheme({
 
 export default theme;
 
+export const homePageTypography = {
+  title: { xs: 'min(1.75rem, 13cqi)', md: 'min(2.5rem, 13cqi)' },
+  sectionTitle: { xs: theme.typography.body1.fontSize, md: '1.125rem' },
+  body: theme.typography.body1.fontSize,
+  caption: theme.typography.caption.fontSize,
+} as const;
 
+export const homePageInset = { xs: 1.5, md: 3.5, xl: 4.5 } as const;
 

@@ -4,6 +4,7 @@
 без множественных запросов. Фронтенд отображает данные без преобразований.
 """
 
+import datetime
 from typing import Any, Dict, Optional
 
 from pydantic import BaseModel, ConfigDict, Field
@@ -38,7 +39,9 @@ class MacroRatesDTO(BaseModel):
         source_date: Дата из ответа API ЦБ РФ.
         rates: Словарь курсов валют: ключ — код (EUR, USD, CNY), значение — CurrencyRateItem.
         ruonia_rate: Текущая ставка RUONIA, % годовых, или None.
+        ruonia_date: Дата значения RUONIA.
         key_rate: Текущая ключевая ставка ЦБ, % годовых, или None.
+        key_rate_date: Дата начала действия ключевой ставки.
     """
 
     model_config = ConfigDict(populate_by_name=True)
@@ -57,6 +60,8 @@ class MacroRatesDTO(BaseModel):
         default=None,
         description="Ключевая ставка ЦБ РФ, % годовых",
     )
+    ruonia_date: Optional[datetime.date] = Field(default=None, description="Дата значения RUONIA")
+    key_rate_date: Optional[datetime.date] = Field(default=None, description="Дата начала действия ключевой ставки")
 
     @classmethod
     def from_services(
@@ -64,6 +69,9 @@ class MacroRatesDTO(BaseModel):
         currency_dict: Dict[str, Any],
         ruonia_rate_value: Optional[float],
         key_rate_value: Optional[float],
+        *,
+        ruonia_date: Optional[datetime.date] = None,
+        key_rate_date: Optional[datetime.date] = None,
     ) -> "MacroRatesDTO":
         """Собирает DTO из результатов сервисов (для использования в сервисном слое).
 
@@ -71,6 +79,8 @@ class MacroRatesDTO(BaseModel):
             currency_dict: Словарь от currency_service.get_rates (date, source_date, rates).
             ruonia_rate_value: Значение ставки RUONIA или None.
             key_rate_value: Значение ключевой ставки или None.
+            ruonia_date: Дата значения RUONIA.
+            key_rate_date: Дата начала действия ключевой ставки.
 
         Returns:
             Экземпляр MacroRatesDTO.
@@ -90,4 +100,6 @@ class MacroRatesDTO(BaseModel):
             rates=rates,
             ruonia_rate=ruonia_rate_value,
             key_rate=key_rate_value,
+            ruonia_date=ruonia_date,
+            key_rate_date=key_rate_date,
         )

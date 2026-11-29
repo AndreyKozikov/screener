@@ -15,6 +15,8 @@ export interface MacroRatesResponse {
   rates: Record<string, DashboardCurrencyRateItem>;
   ruonia_rate: number | null;
   key_rate: number | null;
+  ruonia_date?: string | null;
+  key_rate_date?: string | null;
 }
 
 /**

@@ -1,5 +1,5 @@
-import React, { useState, useEffect, useRef } from 'react';
-import { useNavigate } from 'react-router-dom';
+import React, { useState, useEffect, useRef, useCallback } from 'react';
+import { Link, useLocation, useNavigate } from 'react-router-dom';
 import { Container, Box, Typography, AppBar, Toolbar, Button, CircularProgress, IconButton, Card, CardContent } from '@mui/material';
 import AccountBalanceIcon from '@mui/icons-material/AccountBalance';
 import RefreshIcon from '@mui/icons-material/Refresh';
@@ -12,7 +12,6 @@ import CompareArrowsIcon from '@mui/icons-material/CompareArrows';
 import TimelineIcon from '@mui/icons-material/Timeline';
 import AnalyticsIcon from '@mui/icons-material/Analytics';
 import ArticleIcon from '@mui/icons-material/Article';
-import type { WorkbenchModule } from '../components/portfolio/Workbench';
 import { HubCard } from '../components/portfolio/HubCard';
 import { ErrorBoundary } from '../components/common/ErrorBoundary';
 import { RefreshDataDialog } from '../components/common/RefreshDataDialog';
@@ -23,15 +22,13 @@ import { HelpDialog, type HelpSection } from '../components/common/HelpDialog';
 import { SiteNavigationDrawer } from '../components/common/SiteNavigationDrawer';
 import { HubCardIllustration, type HubCardIllustrationVariant } from '../components/common/HubCardIllustration';
 import { HubQueryBar } from '../components/common/HubQueryBar';
+import { homePageInset, homePageTypography } from '../theme/theme';
 import { useAgentStore } from '../stores/agentStore';
 import {
   getSiteNavigationItems,
+  getSiteNavigationUrl,
   isPortfolioNavigationId,
-  readSavedHomePageView,
   resolveSiteNavigationTarget,
-  writeSavedHomePageView,
-  type SavedHomePageView,
-  type SiteForecastSubView,
 } from '../utils/siteNavigation';
 import {
   clearAuthSession,
@@ -59,14 +56,41 @@ import { useBondsStore } from '../stores/bondsStore';
 import { useFiltersStore } from '../stores/filtersStore';
 import { submitFeedback } from '../api/feedback';
 
-/**
- * HomePage Component
- * 
- * Main page of the application displaying bonds screener
- */
-type ViewMode = 'HUB' | 'TABLE';
-type ForecastSubView = SiteForecastSubView;
-type ComparisonSubView = 'comparison' | 'spread-analysis';
+const marketDateFormatter = new Intl.DateTimeFormat('ru-RU', { timeZone: 'UTC' });
+const portfolioSections = {
+  HUB: 'portfolio',
+  PORTFOLIO: 'portfolio:holdings',
+  DEALS: 'portfolio:deals',
+  CALENDAR: 'portfolio:calendar',
+  ANALYTICS: 'portfolio:analytics',
+} as const;
+const dashboardIconButtonSx = {
+  color: '#29476F',
+  width: { xs: 30, sm: 38 },
+  height: { xs: 30, sm: 38 },
+  '&::before': {
+    content: '""',
+    position: 'absolute',
+    inset: 0,
+    borderRadius: 'inherit',
+    bgcolor: 'rgba(255,255,255,0.42)',
+    border: '1px solid rgba(255,255,255,0.72)',
+    pointerEvents: 'none',
+  },
+  '&:hover': { bgcolor: 'transparent' },
+  '&:hover::before': { bgcolor: 'rgba(255,255,255,0.72)' },
+  '& > svg, & > .MuiCircularProgress-root': { position: 'relative' },
+  '@media (max-width: 599px), (pointer: coarse)': {
+    width: 'var(--dashboard-icon-hit-width, 44px)',
+    height: 44,
+    '&::before': {
+      top: { xs: 7, sm: 3 },
+      bottom: { xs: 7, sm: 3 },
+      left: { xs: 'calc((var(--dashboard-icon-hit-width, 44px) - 30px) / 2)', sm: 3 },
+      right: { xs: 'calc((var(--dashboard-icon-hit-width, 44px) - 30px) / 2)', sm: 3 },
+    },
+  },
+} as const;
 
 const BondsTable = React.lazy(() => import('../components/bonds/BondsTable').then(({ BondsTable: component }) => ({ default: component })));
 const ZerocuponTable = React.lazy(() => import('../components/zerocupon/ZerocuponTable').then(({ ZerocuponTable: component }) => ({ default: component })));
@@ -85,6 +109,7 @@ const BlogPage = React.lazy(() => import('./BlogPage').then(({ BlogPage: compone
 
 export const HomePage: React.FC = () => {
   const navigate = useNavigate();
+  const location = useLocation();
   const agentSendNew = useAgentStore((state) => state.sendNew);
   const triggerDataRefresh = useUiStore((state) => state.triggerDataRefresh);
   const refreshDialogRequested = useUiStore((state) => state.refreshDialogRequested);
@@ -92,20 +117,13 @@ export const HomePage: React.FC = () => {
   const setError = useBondsStore((state) => state.setError);
   const [authenticated] = useState(isAuthenticated);
   const { refresh_data: canRefreshData } = useAdminCapabilities();
-  const [savedPageView] = useState(readSavedHomePageView);
-  const portfolioLocked = !authenticated;
-  const [viewMode, setViewMode] = useState<ViewMode>(() =>
-    portfolioLocked && savedPageView.currentTab === 3 ? 'HUB' : savedPageView.viewMode,
-  );
-  const [currentTab, setCurrentTab] = useState(() =>
-    portfolioLocked && savedPageView.currentTab === 3 ? 0 : savedPageView.currentTab,
-  );
-  const [articleSlug, setArticleSlug] = useState(savedPageView.articleSlug);
-  const [forecastSubView, setForecastSubView] = useState<ForecastSubView | null>(savedPageView.forecastSubView);
-  const [comparisonSubView, setComparisonSubView] = useState<ComparisonSubView | null>(savedPageView.comparisonSubView);
-  const [portfolioModule, setPortfolioModule] = useState<WorkbenchModule>(
-    portfolioLocked && savedPageView.currentTab === 3 ? 'HUB' : savedPageView.portfolioModule,
-  );
+  const params = new URLSearchParams(location.search);
+  const hasMarketDeepLink = params.get('view') === 'bonds';
+  const sectionId = hasMarketDeepLink ? 'market' : params.get('section') ?? 'home';
+  const portfolioLocked = !authenticated && isPortfolioNavigationId(sectionId);
+  const { viewMode, currentTab, forecastSubView, comparisonSubView, portfolioModule } =
+    resolveSiteNavigationTarget(portfolioLocked ? 'home' : sectionId);
+  const articleSlug = currentTab === 5 ? params.get('article') : null;
   
   // Refresh data dialog state
   const [isRefreshDialogOpen, setIsRefreshDialogOpen] = useState(false);
@@ -126,9 +144,10 @@ export const HomePage: React.FC = () => {
   const [isFeedbackDialogOpen, setIsFeedbackDialogOpen] = useState(false);
   const [isHelpDialogOpen, setIsHelpDialogOpen] = useState(false);
   
-  // Dashboard rates (currency, RUONIA, key rate) — один ответ с бэкенда, отображаем как есть
+  // Курсы валют, RUONIA и ключевая ставка приходят одним ответом.
   const [dashboardRates, setDashboardRates] = useState<MacroRatesResponse | null>(null);
-  const [isLoadingDashboardRates, setIsLoadingDashboardRates] = useState(false);
+  const [dashboardRatesStatus, setDashboardRatesStatus] = useState<'loading' | 'ready' | 'error'>('loading');
+  const dashboardRatesRequest = useRef(0);
 
 
   useEffect(() => {
@@ -138,66 +157,40 @@ export const HomePage: React.FC = () => {
   }, [refreshDialogRequested, clearRefreshDialogRequest]);
 
   useEffect(() => {
-    writeSavedHomePageView({
-      viewMode,
-      currentTab,
-      articleSlug,
-      forecastSubView,
-      comparisonSubView,
-      portfolioModule,
-    } satisfies SavedHomePageView);
-  }, [viewMode, currentTab, articleSlug, forecastSubView, comparisonSubView, portfolioModule]);
-
-  useEffect(() => {
-    if (authenticated || currentTab !== 3) return;
-
-    setCurrentTab(0);
-    setPortfolioModule('HUB');
-    setViewMode('HUB');
-  }, [authenticated, currentTab]);
+    if (portfolioLocked) {
+      navigate('/login', { replace: true, state: { ...PORTFOLIO_AUTH_REDIRECT_STATE, section: sectionId } });
+    }
+  }, [navigate, portfolioLocked, sectionId]);
 
   // Обработка «глубокой ссылки» из чата агента: /?view=bonds&yield_min=...&...
-  // применяет фильтры поиска к таблице рынка облигаций и очищает URL.
-  const marketFiltersHandledRef = useRef(false);
+  // применяет фильтры поиска и оставляет адрес раздела.
+  const marketFiltersHandledKey = useRef<string | null>(null);
   useEffect(() => {
-    if (marketFiltersHandledRef.current) {
-      return;
-    }
-    const partialFilters = parseMarketFiltersUrl(window.location.search);
-    if (!partialFilters && new URLSearchParams(window.location.search).get('view') !== 'bonds') {
-      return;
-    }
-    marketFiltersHandledRef.current = true;
+    if (!hasMarketDeepLink || marketFiltersHandledKey.current === location.key) return;
+    marketFiltersHandledKey.current = location.key;
+    const partialFilters = parseMarketFiltersUrl(location.search);
     if (partialFilters) useFiltersStore.getState().applyExternalFilters(partialFilters);
-    setViewMode('TABLE');
-    setCurrentTab(0);
-    setArticleSlug(null);
-    setForecastSubView(null);
-    setComparisonSubView(null);
-    setPortfolioModule('HUB');
+    navigate(getSiteNavigationUrl('market'), { replace: true });
+  }, [hasMarketDeepLink, location.key, location.search, navigate]);
+
+  const loadDashboardRates = useCallback(async () => {
+    const request = ++dashboardRatesRequest.current;
+    setDashboardRatesStatus('loading');
     try {
-      window.history.replaceState({}, '', window.location.pathname);
-    } catch {
-      // Не критично — URL останется с параметрами.
+      const data = await getDashboardRates();
+      if (request === dashboardRatesRequest.current) {
+        setDashboardRates(data);
+        setDashboardRatesStatus('ready');
+      }
+    } catch (error) {
+      console.error('Не удалось загрузить курсы и ставки:', error);
+      if (request === dashboardRatesRequest.current) setDashboardRatesStatus('error');
     }
   }, []);
 
-  // Загрузка данных плашки (курсы валют, RUONIA, ключевая ставка) одним запросом
   useEffect(() => {
-    const loadDashboardRates = async () => {
-      setIsLoadingDashboardRates(true);
-      try {
-        const data = await getDashboardRates();
-        setDashboardRates(data);
-      } catch (error) {
-        console.error('Failed to load dashboard rates:', error);
-      } finally {
-        setIsLoadingDashboardRates(false);
-      }
-    };
-    loadDashboardRates();
-  }, []);
-
+    void loadDashboardRates();
+  }, [loadDashboardRates]);
 
   const handleRefreshDataClick = () => {
     setIsRefreshDialogOpen(true);
@@ -357,12 +350,7 @@ export const HomePage: React.FC = () => {
     // Обновить плашку одним запросом, если обновляли курсы/RUONIA/ключевую ставку
     const panelTasks = ['currency', 'ruonia', 'keyrate'];
     if (selectedTasks.some((id) => panelTasks.includes(id))) {
-      try {
-        const data = await getDashboardRates();
-        setDashboardRates(data);
-      } catch (error) {
-        console.error('Failed to reload dashboard rates:', error);
-      }
+      await loadDashboardRates();
     }
 
     setIsRefreshing(false);
@@ -394,52 +382,13 @@ export const HomePage: React.FC = () => {
     await submitFeedback(text, tabName);
   };
 
-  const handleHubCardClick = (tabIndex: number) => {
-    if (tabIndex === 3 && !authenticated) {
-      navigate('/login', { state: PORTFOLIO_AUTH_REDIRECT_STATE });
-      return;
-    }
-    setCurrentTab(tabIndex);
-    setViewMode('TABLE');
-    setArticleSlug(null);
-    // Если выбрана карточка "Прогнозы", сбросить подраздел
-    if (tabIndex === 2) {
-      setForecastSubView(null);
-    }
-    // Если выбрана карточка "Сравнение", сбросить подраздел
-    if (tabIndex === 4) {
-      setComparisonSubView(null);
-    }
-    if (tabIndex === 3) {
-      setPortfolioModule('HUB');
-    }
-  };
-
-  const handleBackToHub = () => {
-    setViewMode('HUB');
-    setArticleSlug(null);
-  };
-
   const handleSiteNavigationSelect = (id: string) => {
     if (isPortfolioNavigationId(id) && !authenticated) {
-      navigate('/login', { state: PORTFOLIO_AUTH_REDIRECT_STATE });
+      navigate('/login', { state: { ...PORTFOLIO_AUTH_REDIRECT_STATE, section: id } });
       return;
     }
-    if (id === 'chat') {
-      navigate('/agent');
-      return;
-    }
-    const target = resolveSiteNavigationTarget(id);
-    if (id === 'home') {
-      handleBackToHub();
-      return;
-    }
-    setViewMode(target.viewMode);
-    setCurrentTab(target.currentTab);
-    setArticleSlug(target.articleSlug);
-    setForecastSubView(target.forecastSubView);
-    setComparisonSubView(target.comparisonSubView);
-    setPortfolioModule(target.portfolioModule);
+    const url = getSiteNavigationUrl(id);
+    if (url !== location.pathname + location.search) navigate(url);
   };
 
   // Determine current help section based on view state
@@ -486,22 +435,22 @@ export const HomePage: React.FC = () => {
     setIsHelpDialogOpen(true);
   };
 
-  // Hub Cards Configuration
+  // Карточки разделов на главной странице.
   const hubCards: Array<{
     title: string;
     description: string;
     icon: React.ReactNode;
     color: string;
     illustration: HubCardIllustrationVariant;
-    onClick: () => void;
+    section: string;
   }> = [
     {
       title: 'Рынок облигаций',
-      description: 'Поиск и фильтрация активов',
+      description: 'Поиск и фильтры',
       icon: <ShowChartIcon sx={{ fontSize: 32 }} />,
       color: '#1976d2',
       illustration: 'market',
-      onClick: () => handleHubCardClick(0),
+      section: 'market',
     },
     ...(authenticated
       ? [{
@@ -510,41 +459,41 @@ export const HomePage: React.FC = () => {
           icon: <AccountBalanceWalletIcon sx={{ fontSize: 32 }} />,
           color: '#4caf50',
           illustration: 'portfolio' as HubCardIllustrationVariant,
-          onClick: () => handleHubCardClick(3),
+          section: 'portfolio',
         }]
       : []),
     {
       title: 'Прогнозы',
-      description: 'Анализ и прогнозирование',
+      description: 'Ставки, инфляция и прогнозы ЦБ',
       icon: <TrendingUpIcon sx={{ fontSize: 32 }} />,
       color: '#ff9800',
       illustration: 'forecast',
-      onClick: () => handleHubCardClick(2),
+      section: 'forecasts',
     },
     {
       title: 'Сравнение',
-      description: 'Сопоставление облигаций',
+      description: 'Показатели и спреды',
       icon: <CompareArrowsIcon sx={{ fontSize: 32 }} />,
       color: '#9c27b0',
       illustration: 'comparison',
-      onClick: () => handleHubCardClick(4),
+      section: 'comparison',
     },
     {
       title: 'Блог',
-      description: 'Статьи об облигациях, ставках и портфельных решениях',
+      description: 'Статьи о рынке облигаций',
       icon: <ArticleIcon sx={{ fontSize: 32 }} />,
       color: '#00acc1',
       illustration: 'blog',
-      onClick: () => handleHubCardClick(5),
+      section: 'blog',
     },
   ];
 
   const marketMetrics = [
     { key: 'EUR', label: 'EUR', flag: '🇪🇺', value: dashboardRates?.rates.EUR?.rate, percent: false },
     { key: 'USD', label: 'USD', flag: '🇺🇸', value: dashboardRates?.rates.USD?.rate, percent: false },
-    { key: 'CNY', label: 'CNY', flag: '🇨🇳', value: dashboardRates?.rates.CNY?.rate, percent: false },
-    { key: 'RUONIA', label: 'RUONIA', flag: '%', value: dashboardRates?.ruonia_rate, percent: true },
-    { key: 'KEYRATE', label: 'Ключевая ставка', flag: '%', value: dashboardRates?.key_rate, percent: true },
+    { key: 'CNY', label: 'Юань (CNY)', flag: '🇨🇳', value: dashboardRates?.rates.CNY?.rate, percent: false },
+    { key: 'RUONIA', label: 'RUONIA', flag: '%', value: dashboardRates?.ruonia_rate, percent: true, date: dashboardRates?.ruonia_date },
+    { key: 'KEYRATE', label: 'Ключевая ставка', flag: '%', value: dashboardRates?.key_rate, percent: true, date: dashboardRates?.key_rate_date },
   ];
 
   const isForecastOverview = viewMode === 'TABLE' && currentTab === 2 && (forecastSubView === null || forecastSubView === 'macro-dashboard');
@@ -552,23 +501,7 @@ export const HomePage: React.FC = () => {
   const isBondMarketSection = viewMode === 'TABLE' && currentTab === 0;
   const isReadingSection = viewMode === 'TABLE' && (currentTab === 5 || currentTab === 6);
   const usesGlassSurface = viewMode === 'HUB' || isBondMarketSection || isForecastOverview || isCbrForecastSection || isReadingSection;
-  const activeNavigationId = (() => {
-    if (viewMode === 'HUB') return 'home';
-    if (currentTab === 0) return 'market';
-    if (currentTab === 1) return 'forecast:zerocupon';
-    if (currentTab === 2) return forecastSubView ? `forecast:${forecastSubView}` : 'forecasts';
-    if (currentTab === 3) {
-      if (portfolioModule === 'PORTFOLIO') return 'portfolio:holdings';
-      if (portfolioModule === 'DEALS') return 'portfolio:deals';
-      if (portfolioModule === 'CALENDAR') return 'portfolio:calendar';
-      if (portfolioModule === 'ANALYTICS') return 'portfolio:analytics';
-      return 'portfolio';
-    }
-    if (currentTab === 4) return comparisonSubView ? `comparison:${comparisonSubView}` : 'comparison';
-    if (currentTab === 5) return 'blog';
-    if (currentTab === 6) return 'guide';
-    return 'home';
-  })();
+  const activeNavigationId = viewMode === 'HUB' ? 'home' : sectionId;
 
   return (
     <Box sx={{
@@ -633,19 +566,30 @@ export const HomePage: React.FC = () => {
                 sx={{
                   fontFamily: 'var(--app-font-family)',
                   letterSpacing: '0.005em',
-                  fontSize: { xs: '0.75rem', sm: '1rem' },
+                  fontSize: viewMode === 'HUB'
+                    ? { xs: homePageTypography.caption, sm: homePageTypography.body }
+                    : { xs: '0.75rem', sm: '1rem' },
+                  overflowWrap: 'anywhere',
                 }}
               >
                 Центр управления
               </Typography>
             </Box>
-            <Box sx={{ display: 'flex', alignItems: 'center', justifyContent: 'flex-end', gap: { xs: 0.25, sm: 0.75 }, gridColumn: { xs: '2 / 3', md: '3 / 4' }, gridRow: '1 / 2' }}>
+            <Box sx={{
+              display: 'flex',
+              alignItems: 'center',
+              justifyContent: 'flex-end',
+              gap: { xs: 0.25, sm: 0.75 },
+              gridColumn: { xs: '2 / 3', md: '3 / 4' },
+              gridRow: '1 / 2',
+              [`@media (max-width: ${canRefreshData ? 391 : 349}px)`]: { '--dashboard-icon-hit-width': '30px' },
+            }}>
               <Button size="small" onClick={() => {
                 if (isAuthenticated()) {
                   clearAuthSession();
                   window.location.reload();
                 } else navigate('/login');
-              }} sx={{ minWidth: 0, color: '#29476F', textTransform: 'none', px: 1 }}>
+               }} sx={{ minWidth: 0, color: '#29476F', textTransform: 'none', px: 1, '@media (max-width: 599px), (pointer: coarse)': { minHeight: 44 } }}>
                 {authenticated ? 'Выйти' : 'Войти'}
               </Button>
               {canRefreshData && (
@@ -654,10 +598,7 @@ export const HomePage: React.FC = () => {
                   aria-label="Обновить данные"
                   onClick={handleRefreshDataClick}
                   disabled={isRefreshing}
-                  sx={{
-                    color: '#29476F', bgcolor: 'rgba(255,255,255,0.42)', border: '1px solid rgba(255,255,255,0.72)', width: { xs: 30, sm: 38 }, height: { xs: 30, sm: 38 },
-                    '&:hover': { bgcolor: 'rgba(255,255,255,0.72)' },
-                  }}
+                  sx={dashboardIconButtonSx}
                 >
                   {isRefreshing ? (
                     <CircularProgress size={18} />
@@ -670,10 +611,7 @@ export const HomePage: React.FC = () => {
                 size="small"
                 aria-label="Обратная связь"
                 onClick={handleFeedbackClick}
-                sx={{ 
-                  color: '#29476F', bgcolor: 'rgba(255,255,255,0.42)', border: '1px solid rgba(255,255,255,0.72)', width: { xs: 30, sm: 38 }, height: { xs: 30, sm: 38 },
-                  '&:hover': { bgcolor: 'rgba(255,255,255,0.72)' },
-                }}
+                sx={dashboardIconButtonSx}
               >
                 <FeedbackIcon sx={{ fontSize: 18 }} />
               </IconButton>
@@ -681,10 +619,7 @@ export const HomePage: React.FC = () => {
                 size="small"
                 aria-label="Помощь"
                 onClick={handleHelpClick}
-                sx={{ 
-                  color: '#29476F', bgcolor: 'rgba(255,255,255,0.42)', border: '1px solid rgba(255,255,255,0.72)', width: { xs: 30, sm: 38 }, height: { xs: 30, sm: 38 },
-                  '&:hover': { bgcolor: 'rgba(255,255,255,0.72)' },
-                }}
+                sx={dashboardIconButtonSx}
               >
                 <HelpOutlineIcon sx={{ fontSize: 18 }} />
               </IconButton>
@@ -734,90 +669,107 @@ export const HomePage: React.FC = () => {
                 width: '100%',
                 maxWidth: 1660,
                 mx: 'auto',
-                px: { xs: 2, md: 3.5, xl: 4.5 },
+                px: homePageInset,
                 py: { xs: 2.5, sm: 1.5, md: 2.5 },
                 display: 'grid',
                 gridTemplateColumns: { xs: '1fr', sm: 'minmax(0, 1fr) minmax(310px, 0.95fr)' },
                 alignItems: 'center',
                 gap: { xs: 2, sm: 2, md: 4 },
               }}>
-                <Box>
+                <Box sx={{ minWidth: 0, containerType: 'inline-size' }}>
                   <Typography
                     component="h2"
-                    sx={{ fontSize: { xs: '1.9rem', md: '2.55rem' }, lineHeight: 1.12, letterSpacing: '0.005em', fontWeight: 700, maxWidth: 620, color: '#10264A' }}
+                    sx={{ fontSize: homePageTypography.title, lineHeight: 1.12, letterSpacing: '0.005em', fontWeight: 700, maxWidth: 620, color: '#10264A', overflowWrap: 'anywhere' }}
                   >
-                    Добро пожаловать<br />в BondsScreener
+                    Добро пожаловать{' '}
+                    <Box component="span" sx={{ display: { xs: 'inline', sm: 'block' } }}>{'в\u00a0BondsScreener'}</Box>
                   </Typography>
-                  <Typography sx={{ mt: 1.35, fontSize: { xs: '0.95rem', md: '1.05rem' }, lineHeight: 1.5, color: '#263F66', maxWidth: 650 }}>
-                    Анализируйте рынок облигаций, управляйте портфелем и принимайте взвешенные инвестиционные решения.
+                  <Typography sx={{ mt: 1.5, fontSize: homePageTypography.body, lineHeight: 1.5, color: '#263F66', maxWidth: 650 }}>
+                    Подбирайте и сравнивайте облигации, следите за рынком и управляйте портфелем.
                   </Typography>
                 </Box>
 
-                <Box
-                  aria-label="Курсы валют и процентные ставки"
-                  sx={{
-                    position: 'relative',
-                    width: '100%',
-                    maxWidth: 700,
-                    justifySelf: 'end',
-                    px: { xs: 1, sm: 1.5 },
-                    py: { xs: 1, sm: 1.25 },
-                    display: 'grid',
-                    gridTemplateColumns: { xs: 'repeat(2, minmax(0, 1fr))', sm: 'repeat(6, minmax(0, 1fr))' },
-                    alignItems: 'center',
-                    border: '1px solid rgba(255,255,255,0.76)',
-                    borderRadius: '22px',
-                    background: 'rgba(255,255,255,0.46)',
-                    boxShadow: '0 14px 34px rgba(68, 104, 171, 0.12), inset 0 1px 0 rgba(255,255,255,0.8)',
-                    backdropFilter: 'blur(22px) saturate(145%)',
-                  }}
-                >
-                  {marketMetrics.map((metric, index) => (
-                    <Box
-                      key={metric.key}
-                      sx={{
-                        gridColumn: { xs: 'span 1', sm: index < 3 ? 'span 2' : 'span 3' },
-                        minWidth: 0,
-                        minHeight: 58,
-                        px: { xs: 0.75, sm: 1.5 },
-                        display: 'flex',
-                        alignItems: 'center',
-                        gap: { xs: 0.75, sm: 1 },
-                        borderBottom: index < 3 ? '1px solid rgba(255,255,255,0.6)' : 'none',
-                      }}
-                    >
-                      <Box
-                        sx={{
-                          flexShrink: 0,
-                          display: 'grid',
-                          placeItems: 'center',
-                          width: { xs: 32, sm: 38 },
-                          height: { xs: 32, sm: 38 },
-                          border: '1px solid rgba(255,255,255,0.86)',
-                          borderRadius: '50%',
-                          bgcolor: 'rgba(255,255,255,0.55)',
-                          boxShadow: '0 3px 10px rgba(63, 104, 174, 0.1)',
-                          color: '#1769E8',
-                          fontSize: metric.percent ? '1rem' : '1.35rem',
-                          fontWeight: 700,
-                        }}
-                      >
-                        {metric.flag}
-                      </Box>
-                      <Box sx={{ minWidth: 0 }}>
-                        <Typography sx={{ fontSize: '0.69rem', lineHeight: 1.25, fontWeight: 750, color: '#1D355B', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>{metric.label}</Typography>
-                        <Typography sx={{ mt: 0.1, fontSize: '0.94rem', lineHeight: 1.2, fontWeight: 760, color: '#10264A', fontVariantNumeric: 'tabular-nums' }}>
-                          {metric.value == null ? '—' : `${metric.value.toFixed(2)}${metric.percent ? '%' : ''}`}
-                        </Typography>
-                        <Typography sx={{ mt: 0.1, fontSize: '0.64rem', lineHeight: 1.2, color: '#587092' }}>
-                          {isLoadingDashboardRates ? 'обновляем…' : metric.percent ? 'годовых' : 'руб. за 1 ед.'}
-                        </Typography>
-                      </Box>
-                    </Box>
-                  ))}
-                  {isLoadingDashboardRates && (
-                    <CircularProgress size={14} sx={{ position: 'absolute', right: 8, top: 6, color: '#1769E8' }} />
-                  )}
+                <Box sx={{ width: '100%', maxWidth: 700, justifySelf: 'end', containerType: 'inline-size' }}>
+                  <Box
+                    role="group"
+                    aria-label="Курсы валют и процентные ставки"
+                    aria-live="polite"
+                    sx={{
+                      position: 'relative',
+                      px: { xs: 1, sm: 1.5 },
+                      py: { xs: 1, sm: 1.25 },
+                      display: 'grid',
+                      gridTemplateColumns: 'repeat(2, minmax(0, 1fr))',
+                      '@container (max-width: 15rem)': { gridTemplateColumns: 'minmax(0, 1fr)' },
+                      '@container (min-width: 26rem)': { gridTemplateColumns: 'repeat(6, minmax(0, 1fr))' },
+                      alignItems: 'center',
+                      border: '1px solid rgba(255,255,255,0.76)',
+                      borderRadius: '22px',
+                      background: 'rgba(255,255,255,0.46)',
+                      boxShadow: '0 14px 34px rgba(68, 104, 171, 0.12), inset 0 1px 0 rgba(255,255,255,0.8)',
+                      backdropFilter: 'blur(22px) saturate(145%)',
+                    }}
+                  >
+                    {marketMetrics.map((metric, index) => {
+                      const date = metric.percent ? metric.date : dashboardRates?.date;
+                      const timestamp = date ? Date.parse(date) : NaN;
+                      const formattedDate = Number.isFinite(timestamp) ? marketDateFormatter.format(timestamp) : null;
+                      const status = dashboardRatesStatus === 'loading'
+                        ? 'Обновляем…'
+                        : dashboardRatesStatus === 'error'
+                          ? metric.value == null ? 'Не удалось загрузить' : 'Не обновлено'
+                          : metric.value == null ? 'Нет данных' : null;
+                      return (
+                        <Box
+                          key={metric.key}
+                          sx={{
+                            gridColumn: metric.key === 'KEYRATE' ? 'span 2' : 'span 1',
+                            minWidth: 0,
+                            minHeight: 58,
+                            px: 0.75,
+                            '@container (max-width: 15rem)': { gridColumn: '1 / -1' },
+                            '@container (min-width: 26rem)': { gridColumn: index < 3 ? 'span 2' : 'span 3', px: 1.5 },
+                            display: 'flex',
+                            alignItems: 'center',
+                            gap: { xs: 0.75, sm: 1 },
+                            borderBottom: index < 3 ? '1px solid rgba(255,255,255,0.6)' : 'none',
+                          }}
+                        >
+                          <Box
+                            sx={{
+                              flexShrink: 0,
+                              display: 'grid',
+                              placeItems: 'center',
+                              width: { xs: 32, sm: 38 },
+                              height: { xs: 32, sm: 38 },
+                              border: '1px solid rgba(255,255,255,0.86)',
+                              borderRadius: '50%',
+                              bgcolor: 'rgba(255,255,255,0.55)',
+                              boxShadow: '0 3px 10px rgba(63, 104, 174, 0.1)',
+                              color: '#1769E8',
+                              fontSize: metric.percent ? '1rem' : '1.35rem',
+                              fontWeight: 700,
+                            }}
+                          >
+                            {metric.flag}
+                          </Box>
+                          <Box sx={{ minWidth: 0, overflowWrap: 'anywhere' }}>
+                            <Typography sx={{ fontSize: homePageTypography.caption, lineHeight: 1.35, fontWeight: 600, color: '#1D355B' }}>{metric.label}</Typography>
+                            <Typography sx={{ mt: 0.1, fontSize: homePageTypography.body, lineHeight: 1.25, fontWeight: 700, color: '#10264A', fontVariantNumeric: 'tabular-nums' }}>
+                              {metric.value == null ? '—' : `${metric.value.toFixed(2)}${metric.percent ? '%' : ''}`}
+                            </Typography>
+                            <Typography sx={{ mt: 0.1, fontSize: dashboardRatesStatus === 'error' ? homePageTypography.body : homePageTypography.caption, lineHeight: 1.4, color: '#587092' }}>
+                              {status ?? (metric.percent ? 'годовых' : 'руб. за 1 ед.')}
+                              {metric.value != null && formattedDate && ` · ${formattedDate}`}
+                            </Typography>
+                          </Box>
+                        </Box>
+                      );
+                    })}
+                    {dashboardRatesStatus === 'loading' && (
+                      <CircularProgress size={14} sx={{ position: 'absolute', right: 8, top: 6, color: '#1769E8' }} />
+                    )}
+                  </Box>
                 </Box>
               </Box>
             </Box>
@@ -826,7 +778,7 @@ export const HomePage: React.FC = () => {
               component="section"
               aria-label="Основные разделы BondsScreener"
               sx={{
-                px: { xs: 1.5, md: 3.5, xl: 4.5 },
+                px: homePageInset,
                 pb: { xs: 1.5, md: 2.5 },
                 position: 'relative',
               }}
@@ -835,7 +787,7 @@ export const HomePage: React.FC = () => {
                 sx={{
                   display: 'grid',
                   gridTemplateColumns: 'repeat(auto-fit, minmax(min(100%, 132px), 1fr))',
-                  gap: { xs: 1.25, md: 1.75 },
+                  gap: { xs: 1.5, md: 2 },
                   width: '100%',
                   maxWidth: 1660,
                   mx: 'auto',
@@ -843,22 +795,15 @@ export const HomePage: React.FC = () => {
               >
                 {hubCards.map((card) => (
                   <Card
-                    key={card.title}
-                    role="button"
-                    tabIndex={0}
+                    key={card.section}
+                    component={Link}
+                    to={getSiteNavigationUrl(card.section)}
                     aria-label={`${card.title}. ${card.description}`}
-                    onClick={card.onClick}
-                    onKeyDown={(event) => {
-                      if (event.key === 'Enter' || event.key === ' ') {
-                        event.preventDefault();
-                        card.onClick();
-                      }
-                    }}
                     sx={{
                       position: 'relative',
                       display: 'block',
                       minWidth: 0,
-                      height: { xs: 'clamp(190px, 30vh, 225px)', md: 'clamp(220px, 32vh, 300px)' },
+                      minHeight: { xs: 'clamp(190px, 30vh, 225px)', md: 'clamp(220px, 32vh, 300px)' },
                       overflow: 'hidden',
                       borderRadius: { xs: '16px', md: '22px' },
                       border: '1px solid rgba(255,255,255,0.82)',
@@ -866,6 +811,7 @@ export const HomePage: React.FC = () => {
                       backdropFilter: 'blur(18px) saturate(145%)',
                       cursor: 'pointer',
                       textAlign: 'left',
+                      textDecoration: 'none',
                       boxShadow: '0 8px 24px rgba(73, 105, 160, 0.1), inset 0 1px 0 rgba(255,255,255,0.8)',
                       transition: 'transform 220ms ease, box-shadow 220ms ease, background 220ms ease',
                       '&::before': {
@@ -888,7 +834,7 @@ export const HomePage: React.FC = () => {
                       '&:hover .hub-card-arrow, &:focus-visible .hub-card-arrow': { transform: 'translateX(3px)' },
                     }}
                   >
-                    <CardContent sx={{ position: 'relative', zIndex: 1, height: '100%', p: { xs: 1.5, md: 2.5 }, '&:last-child': { pb: { xs: 1.5, md: 2.5 } } }}>
+                    <CardContent sx={{ position: 'relative', zIndex: 1, p: { xs: 1.5, md: 2.5 }, pb: { xs: 9, md: 20 }, overflowWrap: 'anywhere' }}>
                       <Box
                         className="hub-card-icon"
                         sx={{
@@ -904,10 +850,10 @@ export const HomePage: React.FC = () => {
                       >
                         {card.icon}
                       </Box>
-                      <Typography component="h3" sx={{ mt: { xs: 1.2, md: 1.8 }, fontSize: { xs: '0.84rem', md: '1.15rem' }, lineHeight: 1.3, fontWeight: 650, letterSpacing: '0.005em', color: '#10264A' }}>
+                      <Typography component="h3" sx={{ mt: { xs: 1.2, md: 1.8 }, fontSize: homePageTypography.sectionTitle, lineHeight: 1.3, fontWeight: 600, letterSpacing: '0.005em', color: '#10264A' }}>
                         {card.title}
                       </Typography>
-                      <Typography sx={{ mt: 0.7, maxWidth: { xs: 'calc(100% - 20px)', md: 220 }, fontSize: { xs: '0.69rem', md: '0.91rem' }, lineHeight: 1.4, color: '#3E5577' }}>
+                      <Typography sx={{ mt: 0.7, maxWidth: { md: 220 }, fontSize: homePageTypography.body, lineHeight: 1.4, color: '#3E5577' }}>
                         {card.description}
                       </Typography>
                     </CardContent>
@@ -987,12 +933,6 @@ export const HomePage: React.FC = () => {
               </Box>
             )}
 
-            {currentTab === 1 && (
-              <Box sx={{ flexGrow: 1, minHeight: 0 }}>
-                <ZerocuponTable />
-              </Box>
-            )}
-
             {currentTab === 2 && (
               <>
                 {forecastSubView === null || forecastSubView === 'macro-dashboard' ? (
@@ -1051,7 +991,7 @@ export const HomePage: React.FC = () => {
               <Box sx={{ flexGrow: 1, minHeight: 0 }}>
                 <Workbench
                   selectedModule={portfolioModule}
-                  onSelectedModuleChange={setPortfolioModule}
+                  onSelectedModuleChange={(module) => handleSiteNavigationSelect(portfolioSections[module])}
                 />
               </Box>
             )}
@@ -1073,7 +1013,7 @@ export const HomePage: React.FC = () => {
                         subtitle="Сопоставление облигаций по ключевым метрикам"
                         icon={<AnalyticsIcon />}
                         color="#1976d2"
-                        onClick={() => setComparisonSubView('comparison')}
+                        onClick={() => handleSiteNavigationSelect('comparison:comparison')}
                       />
                       <HubCard
                         title="Анализ кривой спредов"
@@ -1081,7 +1021,7 @@ export const HomePage: React.FC = () => {
                         subtitle="Анализ спредов по эмитентам"
                         icon={<TimelineIcon />}
                         color="#ff9800"
-                        onClick={() => setComparisonSubView('spread-analysis')}
+                        onClick={() => handleSiteNavigationSelect('comparison:spread-analysis')}
                       />
                     </Box>
                   </Box>
@@ -1108,7 +1048,7 @@ export const HomePage: React.FC = () => {
             {currentTab === 6 && <BondSelectionGuidePage />}
             {currentTab === 5 && (
               <Box sx={{ flexGrow: 1, minHeight: 0 }}>
-                <BlogPage key={articleSlug} slug={articleSlug} onSelect={setArticleSlug} />
+                <BlogPage key={articleSlug} slug={articleSlug} onSelect={(slug) => navigate(getSiteNavigationUrl('blog', slug))} />
               </Box>
             )}
           </Container>

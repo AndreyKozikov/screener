@@ -1,4 +1,4 @@
-"""Aggregate market rates from the shared database for the dashboard."""
+"""Собирает рыночные показатели для главной страницы."""
 
 from datetime import date
 from typing import Optional
@@ -18,19 +18,23 @@ def get_dashboard_rates() -> MacroRatesDTO:
     currency_dict = _currency_row_to_api_dict(currency_row, today)
 
     ruonia_rows = RuoniaRepository().get_by_date_range()
-    ruonia_rate_value: Optional[float] = ruonia_rows[0].ruo if ruonia_rows else None
+    ruonia_row = ruonia_rows[0] if ruonia_rows else None
 
     key_rate_value: Optional[float] = None
+    key_rate_date: Optional[date] = None
     keyrate_rows = KeyrateRepository().get_by_date_range()
     for row in keyrate_rows:
         if row.dt <= today:
             key_rate_value = row.rate
+            key_rate_date = row.dt
             break
 
     return MacroRatesDTO.from_services(
         currency_dict=currency_dict,
-        ruonia_rate_value=ruonia_rate_value,
+        ruonia_rate_value=ruonia_row.ruo if ruonia_row is not None else None,
         key_rate_value=key_rate_value,
+        ruonia_date=ruonia_row.dt if ruonia_row is not None and ruonia_row.ruo is not None else None,
+        key_rate_date=key_rate_date,
     )
 
 

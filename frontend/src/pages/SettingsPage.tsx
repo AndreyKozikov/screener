@@ -34,8 +34,7 @@ import { SiteNavigationDrawer } from '../components/common/SiteNavigationDrawer'
 import {
   getSiteNavigationItems,
   isPortfolioNavigationId,
-  resolveSiteNavigationTarget,
-  writeSavedHomePageView,
+  getSiteNavigationUrl,
 } from '../utils/siteNavigation';
 import { isAuthenticated, PORTFOLIO_AUTH_REDIRECT_STATE } from '../utils/auth';
 import { useAdminCapabilities } from '../contexts/adminCapabilitiesContext';
@@ -520,13 +519,11 @@ const SettingsPageContent: React.FC = () => {
       navigate('/login', { state: PORTFOLIO_AUTH_REDIRECT_STATE });
       return;
     }
-    writeSavedHomePageView(resolveSiteNavigationTarget(id));
-    navigate('/');
+    navigate(getSiteNavigationUrl(id));
   };
 
   const handleGoHome = () => {
-    writeSavedHomePageView(resolveSiteNavigationTarget('home'));
-    navigate('/');
+    navigate(getSiteNavigationUrl('home'));
   };
 
   const renderBackendTab = (groupId: string) => {

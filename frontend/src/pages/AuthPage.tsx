@@ -4,7 +4,7 @@ import { Alert, Box, Button, Container, Link, Paper, TextField, Typography } fro
 import { apiClient } from '../api/client';
 import { AUTH_EMAIL_STORAGE_KEY, saveAuthSession } from '../utils/auth';
 import { useAgentStore } from '../stores/agentStore';
-import { resolveSiteNavigationTarget, writeSavedHomePageView } from '../utils/siteNavigation';
+import { getSiteNavigationUrl, isPortfolioNavigationId } from '../utils/siteNavigation';
 
 type AuthResult = {
   access_token: string;
@@ -18,8 +18,9 @@ type AuthResult = {
 export function AuthPage() {
   const navigate = useNavigate();
   const location = useLocation();
-  const redirectToPortfolio = (location.state as { from?: string } | null)?.from === 'portfolio';
-  const redirectToAgent = (location.state as { from?: string } | null)?.from === 'agent';
+  const redirect = location.state as { from?: string; section?: string } | null;
+  const redirectToPortfolio = redirect?.from === 'portfolio';
+  const redirectToAgent = redirect?.from === 'agent';
   const [isRegister, setIsRegister] = useState(false);
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
@@ -35,10 +36,11 @@ export function AuthPage() {
       const previousEmail = localStorage.getItem(AUTH_EMAIL_STORAGE_KEY);
       if (previousEmail && previousEmail.toLowerCase() !== data.user.email.toLowerCase()) useAgentStore.getState().resetChat();
       saveAuthSession(data.access_token, data.user.email, data.user.capabilities);
-      if (redirectToPortfolio) {
-        writeSavedHomePageView(resolveSiteNavigationTarget('portfolio'));
-      }
-      navigate(redirectToAgent ? '/agent' : '/', { replace: true });
+      const portfolioSection = redirect?.section && isPortfolioNavigationId(redirect.section)
+        ? redirect.section
+        : 'portfolio';
+      const destination = redirectToAgent ? 'chat' : redirectToPortfolio ? portfolioSection : 'home';
+      navigate(getSiteNavigationUrl(destination), { replace: true });
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Не удалось выполнить вход');
     } finally {
