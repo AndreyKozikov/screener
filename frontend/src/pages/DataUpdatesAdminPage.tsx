@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState, type FC } from 'react';
+import { useCallback, useEffect, useMemo, useState, type FC, type ReactNode } from 'react';
 import { useNavigate } from 'react-router-dom';
 import {
   Alert,
@@ -11,6 +11,7 @@ import {
   DialogActions,
   DialogContent,
   DialogTitle,
+  Divider,
   IconButton,
   Paper,
   Stack,
@@ -68,8 +69,10 @@ const AUTOMATION_META: Record<AutomationKind, { label: string; bgcolor: string; 
 const DETAIL_COLORS: Record<DetailTone, string> = {
   warning: '#8A5200',
   error: '#B42318',
-  muted: 'text.secondary',
+  muted: '#475569',
 };
+
+const MUTED_TEXT = '#475569';
 
 const formatDateTime = (value?: string | null): string => {
   if (!value) return '—';
@@ -135,6 +138,30 @@ const automationKind = (item?: UpdateScheduleItem): AutomationKind => item?.stat
 const scheduleText = (item: UpdateScheduleItem): string =>
   item.schedule_human ?? item.schedule ?? 'Расписание не объявлено';
 
+type NextRunDisplay = { text: string; hint?: string; muted?: boolean };
+
+const nextRunDisplay = (item: UpdateScheduleItem | undefined, now: number): NextRunDisplay | null => {
+  if (!item) return null;
+  if (item.state === 'paused') return { text: 'Приостановлено', muted: true };
+  if (item.state === 'disabled') return { text: 'Отключено', muted: true };
+  if (item.state === 'not_installed') return { text: 'Таймер не установлен', muted: true };
+  if (item.next_elapse) {
+    return { text: formatDateTime(item.next_elapse), hint: formatCountdown(item.next_elapse, now) ?? undefined };
+  }
+  return {
+    text: 'Неизвестно',
+    hint: 'Время следующего запуска известно только при работающем systemd',
+    muted: true,
+  };
+};
+
+const scheduleNote = (item: UpdateScheduleItem): string | null => {
+  if (item.state === 'not_installed') return 'объявлено в файлах проекта, таймер не установлен';
+  if (item.state === 'disabled') return 'объявлено в файлах проекта, таймер отключён';
+  if (item.state === 'paused') return 'объявленное расписание приостановлено';
+  return null;
+};
+
 const statusDetails = (
   item?: DataUpdateStatusItem | null,
 ): { text: string; tone: DetailTone } => {
@@ -163,7 +190,6 @@ const stickyFirstCellSx = {
   left: 0,
   zIndex: 1,
   bgcolor: '#FFFFFF',
-  borderRight: '1px solid rgba(26,66,118,0.08)',
 } as const;
 
 const stickyFirstHeadCellSx = {
@@ -187,8 +213,8 @@ const DataUpdateRow: FC<{
   const hasLog = Boolean(status?.log_available && status?.run_id);
   const lastRunAt = status?.finished_at ?? status?.started_at ?? null;
   const trigger = triggerLabel(status?.trigger);
-  const nextRun = schedule?.next_elapse ? formatDateTime(schedule.next_elapse) : null;
-  const countdown = schedule?.next_elapse ? formatCountdown(schedule.next_elapse, now) : null;
+  const nextInfo = nextRunDisplay(schedule, now);
+  const schedNote = schedule ? scheduleNote(schedule) : null;
 
   return (
     <TableRow
@@ -240,17 +266,22 @@ const DataUpdateRow: FC<{
                   sx={{
                     display: 'block',
                     mt: 0.3,
-                    maxWidth: 230,
+                    maxWidth: '100%',
                     overflow: 'hidden',
                     textOverflow: 'ellipsis',
                     whiteSpace: 'nowrap',
                     fontFamily: 'ui-monospace, SFMono-Regular, Menlo, Consolas, monospace',
-                    color: 'rgba(71,85,105,0.8)',
+                    color: MUTED_TEXT,
                   }}
                 >
                   {schedule.schedule} · {schedule.timer_unit}
                 </Typography>
               </Tooltip>
+            )}
+            {schedNote && (
+              <Typography variant="caption" sx={{ display: 'block', mt: 0.3, color: MUTED_TEXT }}>
+                {schedNote}
+              </Typography>
             )}
           </Box>
         ) : (
@@ -259,25 +290,30 @@ const DataUpdateRow: FC<{
       </TableCell>
 
       <TableCell sx={{ py: 1.5 }}>
-        {!schedule ? (
+        {!nextInfo ? (
           <Typography variant="body2" color="text.secondary">—</Typography>
-        ) : nextRun ? (
-          <>
-            <Typography variant="body2" fontWeight={600} color="#1D3557" sx={{ lineHeight: 1.4 }}>
-              {nextRun}
+        ) : nextInfo.text === 'Неизвестно' ? (
+          <Tooltip title={nextInfo.hint}>
+            <Typography variant="body2" color="text.secondary" sx={{ width: 'fit-content' }}>
+              {nextInfo.text}
             </Typography>
-            {countdown && (
-              <Typography variant="caption" color="text.secondary" sx={{ display: 'block', mt: 0.3 }}>
-                {countdown}
+          </Tooltip>
+        ) : (
+          <>
+            <Typography
+              variant="body2"
+              fontWeight={nextInfo.muted ? 500 : 600}
+              color={nextInfo.muted ? 'text.secondary' : '#1D3557'}
+              sx={{ lineHeight: 1.4 }}
+            >
+              {nextInfo.text}
+            </Typography>
+            {nextInfo.hint && (
+              <Typography variant="caption" sx={{ display: 'block', mt: 0.3, color: MUTED_TEXT }}>
+                {nextInfo.hint}
               </Typography>
             )}
           </>
-        ) : (
-          <Tooltip title="Время следующего запуска известно только при работающем systemd">
-            <Typography variant="body2" color="text.secondary" sx={{ width: 'fit-content' }}>
-              Неизвестно
-            </Typography>
-          </Tooltip>
         )}
       </TableCell>
 
@@ -286,7 +322,7 @@ const DataUpdateRow: FC<{
           {lastRunAt ? formatDateTime(lastRunAt) : 'Запусков ещё не было'}
         </Typography>
         {lastRunAt && trigger && (
-          <Typography variant="caption" color="text.secondary" sx={{ display: 'block', mt: 0.3 }}>
+          <Typography variant="caption" sx={{ display: 'block', mt: 0.3, color: MUTED_TEXT }}>
             {trigger}
           </Typography>
         )}
@@ -310,12 +346,11 @@ const DataUpdateRow: FC<{
       <TableCell align="right" sx={{ py: 1.5 }}>
         {hasLog && kind === 'error' && (
           <Button
-            size="small"
             variant="outlined"
             color="error"
             startIcon={<DescriptionOutlinedIcon fontSize="small" />}
             onClick={() => onOpenLog(task, status?.run_id as string)}
-            sx={{ textTransform: 'none', whiteSpace: 'nowrap' }}
+            sx={{ textTransform: 'none', whiteSpace: 'nowrap', minHeight: 44 }}
           >
             Лог
           </Button>
@@ -323,17 +358,16 @@ const DataUpdateRow: FC<{
         {hasLog && kind !== 'error' && (
           <Tooltip title={isRunning ? 'Открыть текущий лог обновления' : 'Открыть лог обновления'}>
             <IconButton
-              size="small"
               aria-label={`Открыть лог: ${task.statusLabel}`}
               onClick={() => onOpenLog(task, status?.run_id as string)}
-              sx={{ color: 'text.secondary' }}
+              sx={{ color: MUTED_TEXT, width: 44, height: 44 }}
             >
               <DescriptionOutlinedIcon fontSize="small" />
             </IconButton>
           </Tooltip>
         )}
         {!hasLog && isRunning && (
-          <Typography variant="caption" color="text.secondary" sx={{ whiteSpace: 'nowrap' }}>
+          <Typography variant="caption" sx={{ whiteSpace: 'nowrap', color: MUTED_TEXT }}>
             Ожидание прогресса…
           </Typography>
         )}
@@ -342,6 +376,173 @@ const DataUpdateRow: FC<{
         )}
       </TableCell>
     </TableRow>
+  );
+};
+
+const CardField: FC<{ label: string; children: ReactNode }> = ({ label, children }) => (
+  <Box>
+    <Typography variant="caption" sx={{ display: 'block', color: '#64748B' }}>
+      {label}
+    </Typography>
+    <Box sx={{ mt: 0.25 }}>{children}</Box>
+  </Box>
+);
+
+const DataUpdateCard: FC<{
+  task: DataRefreshTaskDefinition;
+  status?: DataUpdateStatusItem;
+  schedule?: UpdateScheduleItem;
+  now: number;
+  onOpenLog: (task: DataRefreshTaskDefinition, runId: string) => void;
+}> = ({ task, status, schedule, now, onOpenLog }) => {
+  const kind = statusKind(status);
+  const statusMeta = STATUS_META[kind];
+  const automation = AUTOMATION_META[automationKind(schedule)];
+  const details = statusDetails(status);
+  const isRunning = kind === 'running';
+  const hasLog = Boolean(status?.log_available && status?.run_id);
+  const lastRunAt = status?.finished_at ?? status?.started_at ?? null;
+  const trigger = triggerLabel(status?.trigger);
+  const nextInfo = nextRunDisplay(schedule, now);
+  const schedNote = schedule ? scheduleNote(schedule) : null;
+
+  return (
+    <Paper variant="outlined" sx={{ p: 1.75, borderRadius: 2, borderColor: 'rgba(26,66,118,0.12)' }}>
+      <Stack direction="row" alignItems="flex-start" spacing={1.25}>
+        <Box
+          sx={{
+            width: 11,
+            height: 11,
+            mt: 0.75,
+            borderRadius: '50%',
+            bgcolor: statusMeta.color,
+            boxShadow: `0 0 0 4px ${statusMeta.ring}`,
+            flexShrink: 0,
+            animation: isRunning ? 'data-update-card-pulse 1.6s ease-in-out infinite' : 'none',
+            '@keyframes data-update-card-pulse': {
+              '0%, 100%': { opacity: 1, transform: 'scale(1)' },
+              '50%': { opacity: 0.55, transform: 'scale(0.82)' },
+            },
+          }}
+        />
+        <Box sx={{ flex: 1, minWidth: 0 }}>
+          <Typography variant="subtitle2" fontWeight={700} color="#1D3557" sx={{ lineHeight: 1.35 }}>
+            {task.statusLabel}
+          </Typography>
+          <Chip
+            size="small"
+            label={automation.label}
+            sx={{ mt: 0.75, bgcolor: automation.bgcolor, color: automation.color, fontWeight: 650 }}
+          />
+          <Stack spacing={1} sx={{ mt: 1.25 }}>
+            <CardField label="Расписание">
+              {schedule ? (
+                <>
+                  <Typography variant="body2" color="#1D3557" sx={{ lineHeight: 1.4 }}>
+                    {scheduleText(schedule)}
+                  </Typography>
+                  {schedule.schedule && (
+                    <Typography
+                      variant="caption"
+                      sx={{
+                        display: 'block',
+                        mt: 0.3,
+                        fontFamily: 'ui-monospace, SFMono-Regular, Menlo, Consolas, monospace',
+                        color: MUTED_TEXT,
+                        overflowWrap: 'anywhere',
+                      }}
+                    >
+                      {schedule.schedule} · {schedule.timer_unit}
+                    </Typography>
+                  )}
+                  {schedNote && (
+                    <Typography variant="caption" sx={{ display: 'block', mt: 0.3, color: MUTED_TEXT }}>
+                      {schedNote}
+                    </Typography>
+                  )}
+                </>
+              ) : (
+                <Typography variant="body2" color="text.secondary">—</Typography>
+              )}
+            </CardField>
+
+            <CardField label="Следующий запуск">
+              {!nextInfo ? (
+                <Typography variant="body2" color="text.secondary">—</Typography>
+              ) : nextInfo.text === 'Неизвестно' ? (
+                <Tooltip title={nextInfo.hint}>
+                  <Typography variant="body2" color="text.secondary" sx={{ width: 'fit-content' }}>
+                    {nextInfo.text}
+                  </Typography>
+                </Tooltip>
+              ) : (
+                <>
+                  <Typography
+                    variant="body2"
+                    fontWeight={nextInfo.muted ? 500 : 600}
+                    color={nextInfo.muted ? 'text.secondary' : '#1D3557'}
+                    sx={{ lineHeight: 1.4 }}
+                  >
+                    {nextInfo.text}
+                  </Typography>
+                  {nextInfo.hint && (
+                    <Typography variant="caption" sx={{ display: 'block', mt: 0.3, color: MUTED_TEXT }}>
+                      {nextInfo.hint}
+                    </Typography>
+                  )}
+                </>
+              )}
+            </CardField>
+
+            <CardField label="Последний запуск">
+              <Typography variant="body2" fontWeight={600} color="#1D3557" sx={{ lineHeight: 1.4 }}>
+                {lastRunAt ? formatDateTime(lastRunAt) : 'Запусков ещё не было'}
+              </Typography>
+              {lastRunAt && trigger && (
+                <Typography variant="caption" sx={{ display: 'block', mt: 0.3, color: MUTED_TEXT }}>
+                  {trigger}
+                </Typography>
+              )}
+            </CardField>
+
+            <CardField label="Статус">
+              <Typography variant="body2" fontWeight={600} sx={{ color: statusMeta.textColor, lineHeight: 1.4 }}>
+                {statusMeta.label}
+              </Typography>
+              {details.text && (
+                <Typography variant="caption" sx={{ display: 'block', mt: 0.3, color: DETAIL_COLORS[details.tone] }}>
+                  {details.text}
+                </Typography>
+              )}
+            </CardField>
+          </Stack>
+        </Box>
+        <Box sx={{ flexShrink: 0 }}>
+          {hasLog && kind === 'error' && (
+            <Button
+              variant="outlined"
+              color="error"
+              startIcon={<DescriptionOutlinedIcon fontSize="small" />}
+              onClick={() => onOpenLog(task, status?.run_id as string)}
+              sx={{ textTransform: 'none', whiteSpace: 'nowrap', minHeight: 44 }}
+            >
+              Лог
+            </Button>
+          )}
+          {hasLog && kind !== 'error' && (
+            <Tooltip title={isRunning ? 'Открыть текущий лог обновления' : 'Открыть лог обновления'}>
+              <IconButton
+                aria-label={`Открыть лог: ${task.statusLabel}`}
+                onClick={() => onOpenLog(task, status?.run_id as string)}
+                sx={{ color: MUTED_TEXT, width: 44, height: 44 }}
+              >
+                <DescriptionOutlinedIcon fontSize="small" />
+              </IconButton>
+            </Tooltip>
+          )}
+        </Box>
+      </Stack>
+    </Paper>
   );
 };
 
@@ -486,7 +687,15 @@ export const DataUpdatesAdminPage: FC = () => {
     return () => window.clearInterval(intervalId);
   }, []);
 
-  const checkedText = useMemo(() => {
+  const checkedAt = useMemo(() => {
+    const values = [statusesGeneratedAt, scheduleGeneratedAt].filter((value): value is string => Boolean(value));
+    if (!values.length) return null;
+    return values.reduce((latest, current) =>
+      new Date(current).getTime() > new Date(latest).getTime() ? current : latest,
+    );
+  }, [scheduleGeneratedAt, statusesGeneratedAt]);
+
+  const checkedDetails = useMemo(() => {
     const parts: string[] = [];
     if (statusesGeneratedAt) parts.push(`статусы: ${formatDateTime(statusesGeneratedAt)}`);
     if (scheduleGeneratedAt) parts.push(`расписание: ${formatDateTime(scheduleGeneratedAt)}`);
@@ -567,7 +776,7 @@ export const DataUpdatesAdminPage: FC = () => {
               <Typography variant="h4" component="h1" fontWeight={750} color="#17345B" sx={{ fontSize: { xs: '1.55rem', md: '2rem' } }}>
                 Статусы и расписание обновлений
               </Typography>
-              <Typography variant="body2" color="text.secondary" sx={{ mt: 0.4 }}>
+              <Typography variant="body2" sx={{ mt: 0.4, color: MUTED_TEXT }}>
                 Статус последнего запуска, автоматизация и график по каждому источнику данных.
               </Typography>
             </Box>
@@ -576,7 +785,7 @@ export const DataUpdatesAdminPage: FC = () => {
                 variant="outlined"
                 startIcon={<ArrowBackRoundedIcon />}
                 onClick={() => navigate('/admin')}
-                sx={{ textTransform: 'none' }}
+                sx={{ textTransform: 'none', minHeight: 44 }}
               >
                 Админ-панель
               </Button>
@@ -585,14 +794,14 @@ export const DataUpdatesAdminPage: FC = () => {
                 startIcon={<RefreshRoundedIcon />}
                 onClick={reloadAll}
                 disabled={isRefreshing}
-                sx={{ textTransform: 'none' }}
+                sx={{ textTransform: 'none', minHeight: 44 }}
               >
                 Обновить
               </Button>
             </Stack>
           </Stack>
 
-          <Stack direction="row" spacing={1} useFlexGap flexWrap="wrap" sx={{ mt: 2 }}>
+          <Stack direction="row" spacing={1} useFlexGap flexWrap="wrap" alignItems="center" sx={{ mt: 2 }}>
             <Chip size="small" label={`Успешно: ${counts.success}`} sx={{ bgcolor: '#EFFAF4', color: '#2E7D32', fontWeight: 650 }} />
             {counts.warnings > 0 && (
               <Chip size="small" label={`С замечаниями: ${counts.warnings}`} sx={{ bgcolor: '#FFF7E8', color: '#8A5200', fontWeight: 650 }} />
@@ -602,26 +811,51 @@ export const DataUpdatesAdminPage: FC = () => {
               <Chip size="small" label={`Выполняется: ${counts.running}`} sx={{ bgcolor: '#FFF7E8', color: '#8A5200', fontWeight: 650 }} />
             )}
             <Chip size="small" label={`Нет данных: ${counts.empty}`} sx={{ bgcolor: '#F1F5F9', color: '#475569', fontWeight: 650 }} />
-            {checkedText && (
-              <Typography variant="caption" color="text.secondary" sx={{ alignSelf: 'center', ml: { sm: 'auto' } }}>
-                Проверено: {checkedText}
-              </Typography>
-            )}
-          </Stack>
-
-          <Stack direction="row" spacing={1} useFlexGap flexWrap="wrap" sx={{ mt: 1 }}>
-            <Chip size="small" label={`Автоматически: ${automationCounts.scheduled}`} sx={{ bgcolor: '#EFFAF4', color: '#2E7D32', fontWeight: 650 }} />
+            <Divider orientation="vertical" flexItem sx={{ mx: 0.5, display: { xs: 'none', sm: 'block' } }} />
+            <Chip
+              size="small"
+              variant="outlined"
+              label={`Автоматически: ${automationCounts.scheduled}`}
+              sx={{ borderColor: 'rgba(46,125,50,0.45)', color: '#2E7D32', fontWeight: 650 }}
+            />
             {automationCounts.manual > 0 && (
-              <Chip size="small" label={`Только вручную: ${automationCounts.manual}`} sx={{ bgcolor: '#F1F5F9', color: '#475569', fontWeight: 650 }} />
+              <Chip
+                size="small"
+                variant="outlined"
+                label={`Только вручную: ${automationCounts.manual}`}
+                sx={{ borderColor: 'rgba(71,85,105,0.35)', color: '#475569', fontWeight: 650 }}
+              />
             )}
             {automationCounts.paused > 0 && (
-              <Chip size="small" label={`Приостановлено: ${automationCounts.paused}`} sx={{ bgcolor: '#FFF7E8', color: '#8A5200', fontWeight: 650 }} />
+              <Chip
+                size="small"
+                variant="outlined"
+                label={`Приостановлено: ${automationCounts.paused}`}
+                sx={{ borderColor: 'rgba(138,82,0,0.4)', color: '#8A5200', fontWeight: 650 }}
+              />
             )}
             {automationCounts.problem > 0 && (
-              <Chip size="small" label={`Отключено или не установлено: ${automationCounts.problem}`} sx={{ bgcolor: '#FFF1F0', color: '#B42318', fontWeight: 650 }} />
+              <Chip
+                size="small"
+                variant="outlined"
+                label={`Отключено или не установлено: ${automationCounts.problem}`}
+                sx={{ borderColor: 'rgba(180,35,24,0.4)', color: '#B42318', fontWeight: 650 }}
+              />
             )}
             {automationCounts.unknown > 0 && (
-              <Chip size="small" label={`Состояние неизвестно: ${automationCounts.unknown}`} sx={{ bgcolor: '#F1F5F9', color: '#475569', fontWeight: 650 }} />
+              <Chip
+                size="small"
+                variant="outlined"
+                label={`Состояние неизвестно: ${automationCounts.unknown}`}
+                sx={{ borderColor: 'rgba(71,85,105,0.35)', color: '#475569', fontWeight: 650 }}
+              />
+            )}
+            {checkedAt && (
+              <Tooltip title={checkedDetails}>
+                <Typography variant="caption" sx={{ alignSelf: 'center', ml: { sm: 'auto' }, color: MUTED_TEXT }}>
+                  Проверено: {formatDateTime(checkedAt)}
+                </Typography>
+              </Tooltip>
             )}
           </Stack>
         </Paper>
@@ -629,7 +863,7 @@ export const DataUpdatesAdminPage: FC = () => {
         {statusesError && (
           <Alert
             severity="error"
-            action={<Button color="inherit" size="small" onClick={() => void loadStatuses()}>Повторить</Button>}
+            action={<Button color="inherit" size="small" onClick={() => void loadStatuses()} sx={{ minHeight: 44 }}>Повторить</Button>}
             sx={{ mb: 2, borderRadius: 2 }}
           >
             {statusesError}
@@ -639,7 +873,7 @@ export const DataUpdatesAdminPage: FC = () => {
         {scheduleError && (
           <Alert
             severity="warning"
-            action={<Button color="inherit" size="small" onClick={() => void loadSchedule()}>Повторить</Button>}
+            action={<Button color="inherit" size="small" onClick={() => void loadSchedule()} sx={{ minHeight: 44 }}>Повторить</Button>}
             sx={{ mb: 2, borderRadius: 2 }}
           >
             {scheduleError}. Колонки автоматизации и расписания временно недоступны.
@@ -659,52 +893,74 @@ export const DataUpdatesAdminPage: FC = () => {
           </Alert>
         )}
 
-        <TableContainer
-          component={Paper}
-          variant="outlined"
-          sx={{
-            borderRadius: 3,
-            borderColor: 'rgba(26,66,118,0.12)',
-            maxHeight: { xs: 'calc(100vh - 260px)', md: 'calc(100vh - 240px)' },
-            overflow: 'auto',
-          }}
-        >
-          {statusesLoading && !hasAnyRun ? (
+        {statusesLoading && !hasAnyRun ? (
+          <Paper variant="outlined" sx={{ borderRadius: 3, borderColor: 'rgba(26,66,118,0.12)' }}>
             <Box sx={{ display: 'grid', placeItems: 'center', py: 7 }}>
               <CircularProgress size={30} />
             </Box>
-          ) : (
-            <Table stickyHeader aria-label="Статусы и расписание обновлений" sx={{ minWidth: 1080 }}>
-              <TableHead>
-                <TableRow>
-                  <TableCell sx={{ ...stickyFirstHeadCellSx, fontWeight: 700, color: '#17345B', width: 220 }}>
-                    Сервис
-                  </TableCell>
-                  <TableCell sx={{ fontWeight: 700, color: '#17345B', width: 170 }}>Автоматизация</TableCell>
-                  <TableCell sx={{ fontWeight: 700, color: '#17345B', width: 240 }}>Расписание</TableCell>
-                  <TableCell sx={{ fontWeight: 700, color: '#17345B', width: 180 }}>Следующий запуск</TableCell>
-                  <TableCell sx={{ fontWeight: 700, color: '#17345B', width: 180 }}>Последний запуск</TableCell>
-                  <TableCell sx={{ fontWeight: 700, color: '#17345B', width: 250 }}>Статус</TableCell>
-                  <TableCell align="right" sx={{ fontWeight: 700, color: '#17345B', width: 100 }}>Лог</TableCell>
-                </TableRow>
-              </TableHead>
-              <TableBody>
-                {DATA_REFRESH_TASKS.map((task) => (
-                  <DataUpdateRow
-                    key={task.id}
-                    task={task}
-                    status={statuses[task.id]}
-                    schedule={schedule[task.id]}
-                    now={now}
-                    onOpenLog={openLog}
-                  />
-                ))}
-              </TableBody>
-            </Table>
-          )}
-        </TableContainer>
+          </Paper>
+        ) : (
+          <>
+            <Stack spacing={1.25} sx={{ display: { xs: 'flex', md: 'none' } }}>
+              {DATA_REFRESH_TASKS.map((task) => (
+                <DataUpdateCard
+                  key={task.id}
+                  task={task}
+                  status={statuses[task.id]}
+                  schedule={schedule[task.id]}
+                  now={now}
+                  onOpenLog={openLog}
+                />
+              ))}
+            </Stack>
 
-        <Typography variant="caption" color="text.secondary" sx={{ display: 'block', mt: 1.5, px: 0.5 }}>
+            <TableContainer
+              component={Paper}
+              variant="outlined"
+              tabIndex={0}
+              role="region"
+              aria-label="Таблица источников данных: если видны не все столбцы, прокрутите по горизонтали"
+              sx={{
+                display: { xs: 'none', md: 'block' },
+                borderRadius: 3,
+                borderColor: 'rgba(26,66,118,0.12)',
+                maxHeight: { md: 'calc(100vh - 240px)' },
+                overflow: 'auto',
+                '&:focus-visible': { outline: '2px solid #2563EB', outlineOffset: 2 },
+              }}
+            >
+              <Table stickyHeader aria-label="Источники данных: статусы, автоматизация и расписание" sx={{ minWidth: 1080 }}>
+                <TableHead>
+                  <TableRow>
+                    <TableCell sx={{ ...stickyFirstHeadCellSx, fontWeight: 700, color: '#17345B', width: 220 }}>
+                      Сервис
+                    </TableCell>
+                    <TableCell sx={{ fontWeight: 700, color: '#17345B', width: 170 }}>Автоматизация</TableCell>
+                    <TableCell sx={{ fontWeight: 700, color: '#17345B', width: 300 }}>Расписание</TableCell>
+                    <TableCell sx={{ fontWeight: 700, color: '#17345B', width: 180 }}>Следующий запуск</TableCell>
+                    <TableCell sx={{ fontWeight: 700, color: '#17345B', width: 180 }}>Последний запуск</TableCell>
+                    <TableCell sx={{ fontWeight: 700, color: '#17345B', width: 250 }}>Статус</TableCell>
+                    <TableCell align="right" sx={{ fontWeight: 700, color: '#17345B', width: 100 }}>Лог</TableCell>
+                  </TableRow>
+                </TableHead>
+                <TableBody>
+                  {DATA_REFRESH_TASKS.map((task) => (
+                    <DataUpdateRow
+                      key={task.id}
+                      task={task}
+                      status={statuses[task.id]}
+                      schedule={schedule[task.id]}
+                      now={now}
+                      onOpenLog={openLog}
+                    />
+                  ))}
+                </TableBody>
+              </Table>
+            </TableContainer>
+          </>
+        )}
+
+        <Typography variant="caption" sx={{ display: 'block', mt: 1.5, px: 0.5, color: MUTED_TEXT }}>
           Пункты без таймера запускаются только вручную; автоматические обновления по расписанию также учитываются в статусах.
         </Typography>
       </Container>
