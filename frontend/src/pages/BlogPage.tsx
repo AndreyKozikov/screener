@@ -132,7 +132,7 @@ export function BlogPage({ slug, onSelect }: BlogPageProps) {
             </Box>
           )}
           <Box sx={{ p: { xs: 2.5, md: 4 }, overflowWrap: 'break-word' }}>
-            <Box sx={{ maxWidth: '42rem', mx: 'auto' }}>
+            <Box>
               {displayTitle && (
                 <Typography
                   variant="h1"
