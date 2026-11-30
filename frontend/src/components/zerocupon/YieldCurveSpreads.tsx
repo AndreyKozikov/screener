@@ -22,7 +22,7 @@ const FLAT_BAND_PP = 0.25;
 const DAY_MS = 24 * 60 * 60 * 1000;
 
 const SPREADS = [
-  { shortTerm: 2, label: '10Y–2Y', description: 'Классический показатель наклона кривой' },
+  { shortTerm: 2, label: '10Y–2Y', description: '10 лет минус 2 года' },
   { shortTerm: 3, label: '10Y–3Y', description: 'Среднесрочный и долгосрочный сегменты' },
   { shortTerm: 5, label: '10Y–5Y', description: 'Наклон между пятилетним и десятилетним сроками' },
 ] as const;
@@ -106,7 +106,7 @@ interface YieldCurveSpreadsProps {
   records: ZerocuponRecord[];
 }
 
-/** Current curve slope, recent changes, and guidance for interpreting an inversion. */
+/** Наклон кривой, изменения спредов и пояснение инверсии. */
 export const YieldCurveSpreads: React.FC<YieldCurveSpreadsProps> = ({ records }) => {
   const metrics = useMemo(() => {
     const latestRecord = records.at(-1) ?? null;
@@ -209,7 +209,7 @@ export const YieldCurveSpreads: React.FC<YieldCurveSpreadsProps> = ({ records })
             </Typography>
 
             <Typography sx={{ color: '#48617f', fontSize: '0.72rem', lineHeight: 1.6 }}>
-              10Y–2Y — классический показатель наклона; 10Y–3Y сравнивает среднесрочный и долгосрочный сегменты; 10Y–5Y показывает наклон на участке 5–10 лет. Изменение спреда считается как текущий спред минус значение на ближайшую доступную дату не позднее чем 30 или 90 дней назад. Снижение спреда означает уплощение участка, рост — его усиление.
+              10Y–2Y — классический показатель наклона; 10Y–3Y сравнивает среднесрочный и долгосрочный сегменты; 10Y–5Y показывает наклон на участке 5–10 лет. Изменение спреда считается как текущий спред минус значение на ближайшую доступную дату не позднее чем 30 или 90 дней назад. Чем ближе спред к нулю, тем ровнее участок. Если отрицательный спред становится ещё ниже, инверсия усиливается.
             </Typography>
 
             <Typography sx={{ color: '#48617f', fontSize: '0.72rem', lineHeight: 1.6 }}>

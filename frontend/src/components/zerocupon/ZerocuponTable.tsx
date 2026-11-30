@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import {
   Alert,
   Box,
@@ -6,7 +6,6 @@ import {
   Card,
   CardContent,
   CircularProgress,
-  IconButton,
   Paper,
   Popover,
   Stack,
@@ -17,7 +16,6 @@ import {
   TableHead,
   TablePagination,
   TableRow,
-  Tooltip,
   Typography,
 } from '@mui/material';
 import CalendarMonthOutlinedIcon from '@mui/icons-material/CalendarMonthOutlined';
@@ -59,9 +57,10 @@ const RUSSIAN_PLOTLY_LOCALES = {
   },
 };
 
-const formatDateToString = (date: Dayjs | null): string | null => (
-  date?.isValid() ? date.format('DD.MM.YYYY') : null
-);
+const lastYearPeriod = () => {
+  const today = dayjs();
+  return { from: today.subtract(1, 'year'), till: today.subtract(1, 'day') };
+};
 
 const dateToIso = (value: string): string => {
   const parsed = dayjs(value, 'DD.MM.YYYY', true);
@@ -117,36 +116,41 @@ const SUMMARY_CARD_SX = {
 /** История и график кривой бескупонной доходности. */
 export const ZerocuponTable: React.FC = () => {
   const [data, setData] = useState<ZerocuponRecord[]>([]);
-  const [dateFrom, setDateFrom] = useState<Dayjs | null>(() => dayjs().subtract(1, 'year'));
-  const [dateTo, setDateTo] = useState<Dayjs | null>(() => dayjs().subtract(1, 'day'));
+  const [period, setPeriod] = useState(lastYearPeriod);
+  const [dateFrom, setDateFrom] = useState<Dayjs | null>(period.from);
+  const [dateTo, setDateTo] = useState<Dayjs | null>(period.till);
+  const [failedExport, setFailedExport] = useState<'JSON' | 'Markdown' | null>(null);
+  const [exporting, setExporting] = useState(false);
   const [filterAnchor, setFilterAnchor] = useState<HTMLElement | null>(null);
   const [page, setPage] = useState(0);
   const [rowsPerPage, setRowsPerPage] = useState(12);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
 
-  const loadData = useCallback(async (from: Dayjs | null, till: Dayjs | null) => {
-    const fromString = formatDateToString(from);
-    const tillString = formatDateToString(till);
-    if (!fromString || !tillString) return;
-
-    try {
+  useEffect(() => {
+    let ignore = false;
+    const loadData = async () => {
       setLoading(true);
       setError(null);
-      const response = await fetchZerocuponData(fromString, tillString);
-      setData([...response.data].sort(sortByDateAndTime));
-      setPage(0);
-    } catch (requestError: unknown) {
-      console.error('Error fetching zero-coupon yield curve data:', requestError);
-      setError('Не удалось загрузить данные кривой бескупонной доходности');
-    } finally {
-      setLoading(false);
-    }
-  }, []);
-
-  useEffect(() => {
-    void loadData(dayjs().subtract(1, 'year'), dayjs().subtract(1, 'day'));
-  }, [loadData]);
+      setData([]);
+      try {
+        const response = await fetchZerocuponData(period.from.format('DD.MM.YYYY'), period.till.format('DD.MM.YYYY'));
+        if (!ignore) {
+          setData([...response.data].sort(sortByDateAndTime));
+          setPage(0);
+        }
+      } catch (requestError: unknown) {
+        if (!ignore) {
+          console.error('Ошибка загрузки кривой бескупонной доходности', requestError);
+          setError('Не удалось загрузить данные кривой бескупонной доходности');
+        }
+      } finally {
+        if (!ignore) setLoading(false);
+      }
+    };
+    void loadData();
+    return () => { ignore = true; };
+  }, [period]);
 
   const periodFields = useMemo(() => {
     const fields = new Set<string>();
@@ -180,36 +184,26 @@ export const ZerocuponTable: React.FC = () => {
     [data, page, rowsPerPage],
   );
 
-  const handleApplyFilter = () => {
-    if (!dateFrom || !dateTo) return;
-    void loadData(dateFrom, dateTo);
+  const applyPeriod = (next: typeof period) => {
+    setLoading(true);
+    setPeriod(next);
+    setFailedExport(null);
     setFilterAnchor(null);
   };
 
-  const handleResetFilter = () => {
-    const from = dayjs().subtract(1, 'year');
-    const till = dayjs().subtract(1, 'day');
-    setDateFrom(from);
-    setDateTo(till);
-    void loadData(from, till);
-    setFilterAnchor(null);
-  };
+  const validDates = dateFrom?.isValid() && dateTo?.isValid() && !dateFrom.isAfter(dateTo, 'day');
 
-  const handleDownloadJson = async () => {
+  const handleDownload = async (format: 'JSON' | 'Markdown') => {
+    setExporting(true);
+    setFailedExport(null);
     try {
-      await downloadZerocuponJson(formatDateToString(dateFrom), formatDateToString(dateTo));
+      const download = format === 'JSON' ? downloadZerocuponJson : downloadZerocuponMarkdown;
+      await download(period.from.format('DD.MM.YYYY'), period.till.format('DD.MM.YYYY'));
     } catch (requestError: unknown) {
-      console.error('Error downloading zero-coupon JSON:', requestError);
-      setError('Не удалось скачать JSON');
-    }
-  };
-
-  const handleDownloadMarkdown = async () => {
-    try {
-      await downloadZerocuponMarkdown(formatDateToString(dateFrom), formatDateToString(dateTo));
-    } catch (requestError: unknown) {
-      console.error('Error downloading zero-coupon Markdown:', requestError);
-      setError('Не удалось скачать Markdown');
+      console.error(`Ошибка скачивания ${format}`, requestError);
+      setFailedExport(format);
+    } finally {
+      setExporting(false);
     }
   };
 
@@ -247,29 +241,38 @@ export const ZerocuponTable: React.FC = () => {
               <Typography variant="caption" sx={{ color: '#607693', fontSize: { xs: '0.62rem', sm: '0.7rem' } }}>
                 Дата данных: {formatDate(latestRecord?.Дата)}
               </Typography>
-              <Tooltip title="Фильтр периода">
-                <IconButton
-                  aria-label="Фильтр периода"
-                  size="small"
-                  onClick={(event) => setFilterAnchor(event.currentTarget)}
-                  sx={{ color: '#6b83a3', p: 0.5 }}
-                >
-                  <CalendarMonthOutlinedIcon sx={{ fontSize: 17 }} />
-                </IconButton>
-              </Tooltip>
+              <Button
+                size="small"
+                startIcon={<CalendarMonthOutlinedIcon />}
+                disabled={exporting}
+                onClick={(event) => {
+                  setDateFrom(period.from);
+                  setDateTo(period.till);
+                  setFilterAnchor(event.currentTarget);
+                }}
+              >
+                Период: {period.from.format('DD.MM.YYYY')} – {period.till.format('DD.MM.YYYY')}
+              </Button>
             </Stack>
           </Stack>
           <Stack direction="row" spacing={0.75} sx={{ mt: 1 }} flexWrap="wrap" useFlexGap>
-            <Button size="small" variant="outlined" startIcon={<DownloadIcon />} onClick={() => void handleDownloadJson()} disabled={loading || data.length === 0}>
+            <Button size="small" variant="outlined" startIcon={<DownloadIcon />} onClick={() => void handleDownload('JSON')} disabled={loading || exporting || data.length === 0}>
               Скачать JSON
             </Button>
-            <Button size="small" variant="outlined" startIcon={<DescriptionIcon />} onClick={() => void handleDownloadMarkdown()} disabled={loading || data.length === 0}>
+            <Button size="small" variant="outlined" startIcon={<DescriptionIcon />} onClick={() => void handleDownload('Markdown')} disabled={loading || exporting || data.length === 0}>
               Скачать Markdown
             </Button>
             <Typography variant="caption" sx={{ alignSelf: 'center', ml: 'auto', color: '#71839d' }}>
               {data.length} наблюдений
             </Typography>
           </Stack>
+          {failedExport && (
+            <Alert severity="error" sx={{ mt: 1 }} action={
+              <Button color="inherit" size="small" onClick={() => void handleDownload(failedExport)}>Повторить</Button>
+            }>
+              Не удалось скачать {failedExport}
+            </Alert>
+          )}
         </Paper>
 
         <Popover
@@ -285,8 +288,8 @@ export const ZerocuponTable: React.FC = () => {
               <DatePicker label="С даты" value={dateFrom} onChange={setDateFrom} maxDate={dateTo ?? undefined} format="DD.MM.YYYY" slotProps={{ textField: { size: 'small' } }} />
               <DatePicker label="По дату" value={dateTo} onChange={setDateTo} minDate={dateFrom ?? undefined} format="DD.MM.YYYY" slotProps={{ textField: { size: 'small' } }} />
               <Stack direction="row" justifyContent="space-between">
-                <Button size="small" onClick={handleResetFilter}>Последний год</Button>
-                <Button size="small" variant="contained" onClick={handleApplyFilter} disabled={!dateFrom || !dateTo}>Применить</Button>
+                <Button size="small" onClick={() => applyPeriod(lastYearPeriod())}>Последний год</Button>
+                <Button size="small" variant="contained" onClick={() => { if (dateFrom && dateTo && validDates) applyPeriod({ from: dateFrom, till: dateTo }); }} disabled={!validDates}>Применить</Button>
               </Stack>
             </Stack>
           </LocalizationProvider>
@@ -297,30 +300,6 @@ export const ZerocuponTable: React.FC = () => {
 
         {!loading && !error && (
           <>
-            <Box sx={{
-              display: 'grid',
-              gridTemplateColumns: { xs: 'repeat(2, minmax(0, 1fr))', sm: 'repeat(3, minmax(0, 1fr))', md: 'repeat(5, minmax(0, 1fr))' },
-              gap: { xs: 0.75, sm: 1.25 },
-            }}>
-              {[1, 2, 3, 5, 10].map((term) => {
-                const field = periodFields.find((candidate) => getTerm(candidate) === term);
-                return (
-                  <Card key={term} variant="outlined" sx={SUMMARY_CARD_SX}>
-                    <CardContent sx={{ p: { xs: 1, sm: 1.5 }, '&:last-child': { pb: { xs: 1, sm: 1.5 } } }}>
-                      <Typography variant="caption" sx={{ display: 'block', color: '#365477', lineHeight: 1.15, fontSize: { xs: '0.64rem', sm: '0.76rem' } }}>
-                        Срок {formatTerm(term)}
-                      </Typography>
-                      <Typography sx={{ mt: 0.65, color: '#122d51', fontWeight: 750, lineHeight: 1.05, fontSize: { xs: '1rem', sm: '1.3rem' } }}>
-                        {field && latestRecord ? formatPercent(latestRecord[field]) : '—'}
-                      </Typography>
-                    </CardContent>
-                  </Card>
-                );
-              })}
-            </Box>
-
-            <YieldCurveSpreads records={data} />
-
             <Paper variant="outlined" sx={{ borderRadius: 2, overflow: 'hidden', borderColor: '#dce8f8', boxShadow: '0 2px 7px rgba(30, 81, 145, 0.04)' }}>
               <Box sx={{ px: { xs: 1.25, sm: 2 }, pt: 1.25, pb: 0.25 }}>
                 <Typography sx={{ color: '#16345e', fontWeight: 700, fontSize: '0.9rem' }}>Динамика доходности</Typography>
@@ -375,6 +354,30 @@ export const ZerocuponTable: React.FC = () => {
               )}
             </Paper>
 
+            <Box sx={{
+              display: 'grid',
+              gridTemplateColumns: { xs: 'repeat(2, minmax(0, 1fr))', sm: 'repeat(3, minmax(0, 1fr))', md: 'repeat(5, minmax(0, 1fr))' },
+              gap: { xs: 0.75, sm: 1.25 },
+            }}>
+              {[1, 2, 3, 5, 10].map((term) => {
+                const field = periodFields.find((candidate) => getTerm(candidate) === term);
+                return (
+                  <Card key={term} variant="outlined" sx={SUMMARY_CARD_SX}>
+                    <CardContent sx={{ p: { xs: 1, sm: 1.5 }, '&:last-child': { pb: { xs: 1, sm: 1.5 } } }}>
+                      <Typography variant="caption" sx={{ display: 'block', color: '#365477', lineHeight: 1.15, fontSize: { xs: '0.64rem', sm: '0.76rem' } }}>
+                        Срок {formatTerm(term)}
+                      </Typography>
+                      <Typography sx={{ mt: 0.65, color: '#122d51', fontWeight: 750, lineHeight: 1.05, fontSize: { xs: '1rem', sm: '1.3rem' } }}>
+                        {field && latestRecord ? formatPercent(latestRecord[field]) : '—'}
+                      </Typography>
+                    </CardContent>
+                  </Card>
+                );
+              })}
+            </Box>
+
+            <YieldCurveSpreads records={data} />
+
             <Paper variant="outlined" sx={{ overflow: 'hidden', borderRadius: 2, borderColor: '#dce8f8', background: 'linear-gradient(145deg, rgba(255,255,255,0.82), rgba(246,250,255,0.72))', boxShadow: '0 2px 7px rgba(30, 81, 145, 0.04)' }}>
               <Stack direction={{ xs: 'column', sm: 'row' }} justifyContent="space-between" spacing={0.4} sx={{ px: { xs: 1.25, sm: 2 }, py: 1.25, borderBottom: '1px solid #e3ecf8' }}>
                 <Box>
@@ -388,7 +391,12 @@ export const ZerocuponTable: React.FC = () => {
               {data.length ? (
                 <>
                   <TableContainer sx={{ overflowX: 'auto' }}>
-                    <Table size="small" aria-label="История кривой бескупонной доходности" sx={{ minWidth: 760 }}>
+                    <Table size="small" aria-label="История кривой бескупонной доходности" sx={{
+                      minWidth: 760,
+                      '& tr > :first-child': { position: 'sticky', left: 0, zIndex: 1, bgcolor: '#fff' },
+                      '& thead tr > :first-child': { bgcolor: '#f7faff' },
+                      '& tbody tr:nth-of-type(even) > :first-child': { bgcolor: '#fafcff' },
+                    }}>
                       <TableHead>
                         <TableRow sx={{ '& .MuiTableCell-root': { py: 1.1, color: '#4a6385', bgcolor: 'rgba(247,250,255,0.82)', borderColor: '#e3ecf8', fontSize: '0.74rem', fontWeight: 650, whiteSpace: 'nowrap' } }}>
                           <TableCell>Дата</TableCell>
