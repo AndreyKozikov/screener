@@ -138,21 +138,16 @@ class IpcService:
             logger.warning("[IPC SERVICE] Не удалось удалить файл %s: %s", path, exc)
 
     async def upload_and_parce_ipc_weekly_reports(self):
-        data = get_ipc_weekly()
-        print(data)
-        try:
-            client = get_db_repository_client()
-            response = await asyncio.to_thread(
-                client.post,
-                "/api/ipc_weekly_update",
-                json=data,
-            )
-            response.raise_for_status()
-            result = response.json()
-        except Exception as e:
-            raise
-
-        return result
+        client = get_db_repository_client()
+        existing = await asyncio.to_thread(client.post, "/api/ipc_weekly_get", json={})
+        existing.raise_for_status()
+        known = {row["start_date"] for row in existing.json()}
+        data = await asyncio.to_thread(get_ipc_weekly, known_start_dates=known)
+        if not data:
+            return {"updated": 0}
+        response = await asyncio.to_thread(client.post, "/api/ipc_weekly_update", json=data)
+        response.raise_for_status()
+        return response.json()
 
 
 
