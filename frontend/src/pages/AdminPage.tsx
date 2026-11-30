@@ -1,7 +1,6 @@
 import React, { type ReactNode } from 'react';
 import { useNavigate } from 'react-router-dom';
 import {
-  Alert,
   Box,
   Button,
   Chip,
@@ -18,8 +17,8 @@ import HomeOutlinedIcon from '@mui/icons-material/HomeOutlined';
 import ManageSearchOutlinedIcon from '@mui/icons-material/ManageSearchOutlined';
 import SettingsSuggestOutlinedIcon from '@mui/icons-material/SettingsSuggestOutlined';
 import SyncAltRoundedIcon from '@mui/icons-material/SyncAltRounded';
+import { DataRefreshFlow } from '../components/common/DataRefreshFlow';
 import { useAdminCapabilities } from '../contexts/adminCapabilitiesContext';
-import { useUiStore } from '../stores/uiStore';
 
 type AdminActionCardProps = {
   icon: ReactNode;
@@ -28,6 +27,7 @@ type AdminActionCardProps = {
   actionLabel: string;
   accent: string;
   onClick: () => void;
+  disabled?: boolean;
 };
 
 const AdminActionCard: React.FC<AdminActionCardProps> = ({
@@ -37,6 +37,7 @@ const AdminActionCard: React.FC<AdminActionCardProps> = ({
   actionLabel,
   accent,
   onClick,
+  disabled,
 }) => (
   <Paper
     component="section"
@@ -44,7 +45,7 @@ const AdminActionCard: React.FC<AdminActionCardProps> = ({
     sx={{
       display: 'flex',
       flexDirection: 'column',
-      minHeight: 280,
+      minHeight: { md: 280 },
       p: { xs: 2.5, md: 3 },
       borderRadius: 3,
       borderColor: 'rgba(26, 66, 118, 0.1)',
@@ -77,7 +78,8 @@ const AdminActionCard: React.FC<AdminActionCardProps> = ({
       variant="outlined"
       endIcon={<ArrowForwardRoundedIcon />}
       onClick={onClick}
-      sx={{ alignSelf: 'flex-start', mt: 2.5, borderRadius: 2, textTransform: 'none', fontWeight: 650 }}
+      disabled={disabled}
+      sx={{ alignSelf: 'flex-start', mt: 2.5, minHeight: 44, borderRadius: 2, textTransform: 'none', fontWeight: 650 }}
     >
       {actionLabel}
     </Button>
@@ -86,7 +88,6 @@ const AdminActionCard: React.FC<AdminActionCardProps> = ({
 
 export const AdminPage: React.FC = () => {
   const navigate = useNavigate();
-  const requestRefreshDialog = useUiStore((state) => state.requestRefreshDialog);
   const { refresh_data: canRefreshData, manage_settings: canManageSettings } = useAdminCapabilities();
   const isAdmin = canRefreshData || canManageSettings;
 
@@ -101,7 +102,7 @@ export const AdminPage: React.FC = () => {
           <Typography variant="body2" color="text.secondary" sx={{ mt: 1, mb: 3 }}>
             Админ-панель доступна только пользователям с правами администратора.
           </Typography>
-          <Button variant="contained" onClick={() => navigate('/')} sx={{ textTransform: 'none' }}>
+          <Button variant="contained" onClick={() => navigate('/')} sx={{ textTransform: 'none', minHeight: 44 }}>
             На главную
           </Button>
         </Paper>
@@ -145,6 +146,7 @@ export const AdminPage: React.FC = () => {
               onClick={() => navigate('/')}
               sx={{
                 flexShrink: 0,
+                minHeight: 44,
                 borderColor: 'rgba(255,255,255,0.45)',
                 color: '#FFFFFF',
                 borderRadius: 2,
@@ -159,24 +161,26 @@ export const AdminPage: React.FC = () => {
 
         <Box sx={{ display: 'grid', gridTemplateColumns: { xs: '1fr', md: 'repeat(3, minmax(0, 1fr))' }, gap: 2.5, mt: 3 }}>
           {canRefreshData && (
-            <AdminActionCard
-              icon={<SyncAltRoundedIcon />}
-              title="Обновление данных"
-              description="Запустите обновление облигаций, котировок, рейтингов и макроэкономических данных. Выберите нужные источники в общем окне обновления."
-              actionLabel="Выбрать данные"
-              accent="#1976D2"
-              onClick={() => {
-                requestRefreshDialog();
-                navigate('/');
-              }}
-            />
+            <DataRefreshFlow>
+              {({ open, isRefreshing }) => (
+                <AdminActionCard
+                  icon={<SyncAltRoundedIcon />}
+                  title="Ручное обновление данных"
+                  description="Выберите источники и запустите обновление."
+                  actionLabel={isRefreshing ? 'Данные обновляются…' : 'Настроить ручной запуск'}
+                  accent="#1976D2"
+                  onClick={open}
+                  disabled={isRefreshing}
+                />
+              )}
+            </DataRefreshFlow>
           )}
           {canRefreshData && (
             <AdminActionCard
               icon={<FactCheckOutlinedIcon />}
               title="Статусы и расписание обновлений"
-              description="Смотрите последний статус каждого источника, его лог, а также автоматизацию, график и время следующего запуска в одной таблице."
-              actionLabel="Открыть обновления"
+              description="Результаты последних запусков и время следующего обновления."
+              actionLabel="Смотреть статусы и логи"
               accent="#2E7D32"
               onClick={() => navigate('/admin/data-updates')}
             />
@@ -185,7 +189,7 @@ export const AdminPage: React.FC = () => {
             <AdminActionCard
               icon={<ArticleOutlinedIcon />}
               title="Публикации блога"
-              description="Создавайте статьи, редактируйте черновики, загружайте изображения и публикуйте материалы."
+              description="Черновики, изображения и публикация статей."
               actionLabel="Управлять статьями"
               accent="#8B5CF6"
               onClick={() => navigate('/blog-admin')}
@@ -195,7 +199,7 @@ export const AdminPage: React.FC = () => {
             <AdminActionCard
               icon={<SettingsSuggestOutlinedIcon />}
               title="Настройки приложения"
-              description="Настраивайте модели, провайдеров и параметры серверных сервисов."
+              description="Модели, провайдеры и параметры сервисов."
               actionLabel="Открыть настройки"
               accent="#0F8B8D"
               onClick={() => navigate('/settings')}
@@ -205,17 +209,13 @@ export const AdminPage: React.FC = () => {
             <AdminActionCard
               icon={<ManageSearchOutlinedIcon />}
               title="Анализ чатов ИИ"
-              description="Просматривайте диалоги и полную трассировку модели, находите сессии по ID и готовьте пакет с исходными событиями для ИИ-анализа."
-              actionLabel="Открыть журналы"
+              description="Диалоги, действия модели и экспорт событий."
+              actionLabel="Смотреть журналы чатов"
               accent="#C26A16"
               onClick={() => navigate('/admin/agent-logs')}
             />
           )}
         </Box>
-
-        <Alert severity="info" sx={{ mt: 3, borderRadius: 2 }}>
-          Пункты панели отображаются только при наличии соответствующих прав администратора.
-        </Alert>
       </Container>
     </Box>
   );

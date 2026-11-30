@@ -14,9 +14,7 @@ import AnalyticsIcon from '@mui/icons-material/Analytics';
 import ArticleIcon from '@mui/icons-material/Article';
 import { HubCard } from '../components/portfolio/HubCard';
 import { ErrorBoundary } from '../components/common/ErrorBoundary';
-import { RefreshDataDialog } from '../components/common/RefreshDataDialog';
-import { DATA_REFRESH_TASKS } from '../config/dataRefreshTasks';
-import { ForecastFileDialog } from '../components/common/ForecastFileDialog';
+import { DataRefreshFlow } from '../components/common/DataRefreshFlow';
 import { FeedbackDialog } from '../components/common/FeedbackDialog';
 import { HelpDialog, type HelpSection } from '../components/common/HelpDialog';
 import { SiteNavigationDrawer } from '../components/common/SiteNavigationDrawer';
@@ -37,22 +35,7 @@ import {
 } from '../utils/auth';
 import { useAdminCapabilities } from '../contexts/adminCapabilitiesContext';
 import { parseMarketFiltersUrl } from '../utils/agentDeepLink';
-import { refreshBondsData, refreshCouponsData } from '../api/bonds';
-import { refreshFloatersData } from '../api/edisclosure';
-import { refreshZerocuponData } from '../api/zerocupon';
-import { refreshRatingsData } from '../api/rating';
-import { refreshRuoniaData } from '../api/ruonia';
-import { uploadForecastPdf } from '../api/forecast';
-import { refreshEmitentsData } from '../api/emitent';
-import { refreshTradingHistory } from '../api/tradingHistory';
 import { getDashboardRates, type MacroRatesResponse } from '../api/dashboard';
-import { refreshCurrencyRates } from '../api/currency';
-import { loadKeyRateData } from '../api/keyrate';
-import { uploadAndParseIpcFile, uploadAndParseIpcByUrl, uploadIpcWeekly } from '../api/ipc';
-import { uploadAndParseInflationExpectationsFile, uploadAndParseInflationExpectationsByUrl } from '../api/inflationExpectations';
-import { uploadAndParseInflationFile, uploadAndParseInflationByUrl } from '../api/inflation';
-import { useUiStore } from '../stores/uiStore';
-import { useBondsStore } from '../stores/bondsStore';
 import { useFiltersStore } from '../stores/filtersStore';
 import { submitFeedback } from '../api/feedback';
 
@@ -111,10 +94,6 @@ export const HomePage: React.FC = () => {
   const navigate = useNavigate();
   const location = useLocation();
   const agentSendNew = useAgentStore((state) => state.sendNew);
-  const triggerDataRefresh = useUiStore((state) => state.triggerDataRefresh);
-  const refreshDialogRequested = useUiStore((state) => state.refreshDialogRequested);
-  const clearRefreshDialogRequest = useUiStore((state) => state.clearRefreshDialogRequest);
-  const setError = useBondsStore((state) => state.setError);
   const [authenticated] = useState(isAuthenticated);
   const { refresh_data: canRefreshData } = useAdminCapabilities();
   const params = new URLSearchParams(location.search);
@@ -125,22 +104,6 @@ export const HomePage: React.FC = () => {
     resolveSiteNavigationTarget(portfolioLocked ? 'home' : sectionId);
   const articleSlug = currentTab === 5 ? params.get('article') : null;
   
-  // Refresh data dialog state
-  const [isRefreshDialogOpen, setIsRefreshDialogOpen] = useState(false);
-  const [isRefreshing, setIsRefreshing] = useState(false);
-  const [refreshStatus, setRefreshStatus] = useState<Record<string, { status: 'idle' | 'loading' | 'success' | 'error'; error?: string }>>({});
-  // Forecast file dialog: when user selects "forecast" and clicks Обновить, open file picker before running refresh
-  const [isForecastFileDialogOpen, setIsForecastFileDialogOpen] = useState(false);
-  const [pendingRefreshTasks, setPendingRefreshTasks] = useState<string[]>([]);
-  const [pendingForceUpdateRatings, setPendingForceUpdateRatings] = useState(false);
-  const [pendingForceRefreshCoupons, setPendingForceRefreshCoupons] = useState(false);
-  const [pendingIpcFile, setPendingIpcFile] = useState<File | null>(null);
-  const [pendingIpcUrl, setPendingIpcUrl] = useState('');
-  const [pendingInflationExpectationsFile, setPendingInflationExpectationsFile] = useState<File | null>(null);
-  const [pendingInflationExpectationsUrl, setPendingInflationExpectationsUrl] = useState('');
-  const [pendingInflationFile, setPendingInflationFile] = useState<File | null>(null);
-  const [pendingInflationUrl, setPendingInflationUrl] = useState('');
-  
   const [isFeedbackDialogOpen, setIsFeedbackDialogOpen] = useState(false);
   const [isHelpDialogOpen, setIsHelpDialogOpen] = useState(false);
   
@@ -149,12 +112,6 @@ export const HomePage: React.FC = () => {
   const [dashboardRatesStatus, setDashboardRatesStatus] = useState<'loading' | 'ready' | 'error'>('loading');
   const dashboardRatesRequest = useRef(0);
 
-
-  useEffect(() => {
-    if (!refreshDialogRequested) return;
-    setIsRefreshDialogOpen(true);
-    clearRefreshDialogRequest();
-  }, [refreshDialogRequested, clearRefreshDialogRequest]);
 
   useEffect(() => {
     if (portfolioLocked) {
@@ -191,170 +148,6 @@ export const HomePage: React.FC = () => {
   useEffect(() => {
     void loadDashboardRates();
   }, [loadDashboardRates]);
-
-  const handleRefreshDataClick = () => {
-    setIsRefreshDialogOpen(true);
-  };
-
-  const handleRefreshConfirm = async (
-    selectedTasks: string[],
-    forceUpdateRatings?: boolean,
-    forceRefreshCoupons?: boolean,
-    forecastFile?: File | null,
-    floatersProvider?: string,
-    ipcFile?: File | null,
-    inflationExpectationsFile?: File | null,
-    inflationFile?: File | null,
-    inflationExpectationsUrl?: string,
-    inflationUrl?: string,
-    ipcUrl?: string,
-  ) => {
-    if (selectedTasks.length === 0) {
-      return;
-    }
-
-    // If forecast is selected but no file yet — open file selection dialog first
-    if (selectedTasks.includes('forecast') && forecastFile === undefined) {
-      setPendingRefreshTasks(selectedTasks);
-      setPendingForceUpdateRatings(forceUpdateRatings ?? false);
-      setPendingForceRefreshCoupons(forceRefreshCoupons ?? false);
-      setPendingIpcFile(ipcFile ?? null);
-      setPendingIpcUrl(ipcUrl ?? '');
-      setPendingInflationExpectationsFile(inflationExpectationsFile ?? null);
-      setPendingInflationExpectationsUrl(inflationExpectationsUrl ?? '');
-      setPendingInflationFile(inflationFile ?? null);
-      setPendingInflationUrl(inflationUrl ?? '');
-      setIsForecastFileDialogOpen(true);
-      return;
-    }
-
-    setIsRefreshing(true);
-    setError(null);
-    
-    // Initialize status for all selected tasks
-    const initialStatus: Record<string, { status: 'idle' | 'loading' | 'success' | 'error'; error?: string }> = {};
-    selectedTasks.forEach(taskId => {
-      initialStatus[taskId] = { status: 'loading' };
-    });
-    setRefreshStatus(initialStatus);
-
-    const forecastFileRef = forecastFile ?? null;
-    const ipcFileRef = ipcFile ?? null;
-    const ipcUrlRef = (ipcUrl ?? '').trim() || null;
-    const inflationExpectationsFileRef = inflationExpectationsFile ?? null;
-    const inflationFileRef = inflationFile ?? null;
-    const inflationExpectationsUrlRef = (inflationExpectationsUrl ?? '').trim() || null;
-    const inflationUrlRef = (inflationUrl ?? '').trim() || null;
-
-    // Define task handlers
-    const taskHandlers: Record<string, () => Promise<void>> = {
-      bonds: async () => {
-        await refreshBondsData();
-        triggerDataRefresh();
-      },
-      zerocupon: async () => {
-        // Refresh the database yield curve through conversion_service.
-        await refreshZerocuponData(true);
-      },
-      ratings: async () => {
-        await refreshRatingsData(forceUpdateRatings || false);
-      },
-      emitents: async () => {
-        await refreshEmitentsData();
-      },
-      coupons: async () => {
-        await refreshCouponsData(forceRefreshCoupons || false);
-      },
-      currency: async () => {
-        await refreshCurrencyRates();
-      },
-      ruonia: async () => {
-        await refreshRuoniaData();
-      },
-      'trading-history': async () => {
-        await refreshTradingHistory();
-      },
-      keyrate: async () => {
-        await loadKeyRateData();
-      },
-      forecast: async () => {
-        if (forecastFileRef) {
-          await uploadForecastPdf(forecastFileRef);
-        }
-      },
-      floaters: async () => {
-        await refreshFloatersData(floatersProvider ?? 'gemini');
-      },
-      ipc: async () => {
-        if (ipcFileRef) {
-          await uploadAndParseIpcFile(ipcFileRef);
-        } else if (ipcUrlRef) {
-          await uploadAndParseIpcByUrl(ipcUrlRef);
-        } else {
-          throw new Error('Не выбран файл и не указана ссылка для обновления ИПЦ');
-        }
-      },
-      'ipc-weekly': async () => {
-        await uploadIpcWeekly();
-      },
-      'inflation-expectations': async () => {
-        if (inflationExpectationsFileRef) {
-          await uploadAndParseInflationExpectationsFile(inflationExpectationsFileRef);
-        } else if (inflationExpectationsUrlRef) {
-          await uploadAndParseInflationExpectationsByUrl(inflationExpectationsUrlRef);
-        } else {
-          throw new Error('Не выбран файл и не указана ссылка для обновления инфляционных ожиданий');
-        }
-      },
-      inflation: async () => {
-        if (inflationFileRef) {
-          await uploadAndParseInflationFile(inflationFileRef);
-        } else if (inflationUrlRef) {
-          await uploadAndParseInflationByUrl(inflationUrlRef);
-        } else {
-          throw new Error('Не выбран файл и не указана ссылка для обновления данных по инфляции');
-        }
-      },
-    };
-
-    // Execute all selected tasks in parallel
-    const promises = selectedTasks.map(async (taskId) => {
-      const handler = taskHandlers[taskId];
-      if (!handler) {
-        setRefreshStatus(prev => ({
-          ...prev,
-          [taskId]: { status: 'error', error: 'Неизвестная задача' },
-        }));
-        return;
-      }
-
-      try {
-        await handler();
-        setRefreshStatus(prev => ({
-          ...prev,
-          [taskId]: { status: 'success' },
-        }));
-      } catch (error) {
-        const errorMessage = error instanceof Error ? error.message : 'Неизвестная ошибка';
-        console.error(`Failed to refresh ${taskId}`, error);
-        setRefreshStatus(prev => ({
-          ...prev,
-          [taskId]: { status: 'error', error: errorMessage },
-        }));
-      }
-    });
-
-    // Wait for all tasks to complete
-    await Promise.allSettled(promises);
-
-    // Обновить плашку одним запросом, если обновляли курсы/RUONIA/ключевую ставку
-    const panelTasks = ['currency', 'ruonia', 'keyrate'];
-    if (selectedTasks.some((id) => panelTasks.includes(id))) {
-      await loadDashboardRates();
-    }
-
-    setIsRefreshing(false);
-  };
 
   // Get current tab name
   const getCurrentTabName = (): string => {
@@ -593,19 +386,23 @@ export const HomePage: React.FC = () => {
                 {authenticated ? 'Выйти' : 'Войти'}
               </Button>
               {canRefreshData && (
-                <IconButton
-                  size="small"
-                  aria-label="Обновить данные"
-                  onClick={handleRefreshDataClick}
-                  disabled={isRefreshing}
-                  sx={dashboardIconButtonSx}
-                >
-                  {isRefreshing ? (
-                    <CircularProgress size={18} />
-                  ) : (
-                    <RefreshIcon sx={{ fontSize: 18 }} />
+                <DataRefreshFlow onRefreshRates={loadDashboardRates}>
+                  {({ open, isRefreshing }) => (
+                    <IconButton
+                      size="small"
+                      aria-label="Обновить данные"
+                      onClick={open}
+                      disabled={isRefreshing}
+                      sx={dashboardIconButtonSx}
+                    >
+                      {isRefreshing ? (
+                        <CircularProgress size={18} />
+                      ) : (
+                        <RefreshIcon sx={{ fontSize: 18 }} />
+                      )}
+                    </IconButton>
                   )}
-                </IconButton>
+                </DataRefreshFlow>
               )}
               <IconButton
                 size="small"
@@ -1058,58 +855,6 @@ export const HomePage: React.FC = () => {
 
       {/* Bond Details Drawer */}
 
-
-      {/* Refresh Data Dialog */}
-      <RefreshDataDialog
-        open={isRefreshDialogOpen}
-        onClose={() => {
-          if (!isRefreshing) {
-            setIsRefreshDialogOpen(false);
-            setRefreshStatus({});
-          }
-        }}
-        onConfirm={(tasks, forceRatings, forceCoupons, floatersProvider, ipcFile, inflationExpectationsFile, inflationFile, inflationExpectationsUrl, inflationUrl, ipcUrl) => handleRefreshConfirm(tasks, forceRatings, forceCoupons, undefined, floatersProvider, ipcFile, inflationExpectationsFile, inflationFile, inflationExpectationsUrl, inflationUrl, ipcUrl)}
-        tasks={DATA_REFRESH_TASKS.map(({ id, dialogLabel }) => ({
-          id,
-          label: dialogLabel,
-          checked: false,
-        }))}
-        isRefreshing={isRefreshing}
-        refreshStatus={refreshStatus}
-      />
-
-      {/* Forecast file selection: after user chose "Обновить прогноз" and clicked Обновить */}
-      <ForecastFileDialog
-        open={isForecastFileDialogOpen}
-        onClose={() => {
-          setIsForecastFileDialogOpen(false);
-          setPendingRefreshTasks([]);
-          setPendingIpcFile(null);
-          setPendingIpcUrl('');
-          setPendingInflationExpectationsFile(null);
-          setPendingInflationExpectationsUrl('');
-          setPendingInflationFile(null);
-          setPendingInflationUrl('');
-        }}
-        onConfirm={(file) => {
-          setIsForecastFileDialogOpen(false);
-          const tasks = pendingRefreshTasks;
-          const savedIpcFile = pendingIpcFile;
-          const savedIpcUrl = pendingIpcUrl;
-          const savedInflationExpectationsFile = pendingInflationExpectationsFile;
-          const savedInflationExpectationsUrl = pendingInflationExpectationsUrl;
-          const savedInflationFile = pendingInflationFile;
-          const savedInflationUrl = pendingInflationUrl;
-          setPendingRefreshTasks([]);
-          setPendingIpcFile(null);
-          setPendingIpcUrl('');
-          setPendingInflationExpectationsFile(null);
-          setPendingInflationExpectationsUrl('');
-          setPendingInflationFile(null);
-          setPendingInflationUrl('');
-          void handleRefreshConfirm(tasks, pendingForceUpdateRatings, pendingForceRefreshCoupons, file, undefined, savedIpcFile, savedInflationExpectationsFile, savedInflationFile, savedInflationExpectationsUrl, savedInflationUrl, savedIpcUrl);
-        }}
-      />
 
       {/* Feedback Dialog */}
       <FeedbackDialog

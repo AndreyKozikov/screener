@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState, type FC, type ReactNode } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState, type FC, type ReactNode } from 'react';
 import { useNavigate } from 'react-router-dom';
 import {
   Alert,
@@ -47,7 +47,8 @@ import { useAdminCapabilities } from '../contexts/adminCapabilitiesContext';
 import { copyTextToClipboard } from '../utils/clipboard';
 
 type StatusKind = DataUpdateStatusValue | 'unknown';
-type AutomationKind = UpdateScheduleState | 'manual';
+type AutomationKind = UpdateScheduleState | 'manual' | 'loading' | 'unavailable';
+type ScheduleAvailability = 'available' | 'loading' | 'unavailable';
 type DetailTone = 'warning' | 'error' | 'muted';
 
 const STATUS_META: Record<StatusKind, { color: string; ring: string; textColor: string; label: string }> = {
@@ -64,7 +65,11 @@ const AUTOMATION_META: Record<AutomationKind, { label: string; bgcolor: string; 
   not_installed: { label: 'Не установлено', bgcolor: '#FFF1F0', color: '#B42318' },
   unknown: { label: 'Статус неизвестен', bgcolor: '#F1F5F9', color: '#475569' },
   manual: { label: 'Только вручную', bgcolor: '#F1F5F9', color: '#475569' },
+  loading: { label: 'Загрузка расписания…', bgcolor: '#F1F5F9', color: '#475569' },
+  unavailable: { label: 'Расписание недоступно', bgcolor: '#F1F5F9', color: '#475569' },
 };
+
+const REFRESH_INTERVAL_MS = 10_000;
 
 const DETAIL_COLORS: Record<DetailTone, string> = {
   warning: '#8A5200',
@@ -133,7 +138,8 @@ const statusKind = (item?: DataUpdateStatusItem | null): StatusKind =>
     ? item.status
     : 'unknown';
 
-const automationKind = (item?: UpdateScheduleItem): AutomationKind => item?.state ?? 'manual';
+const automationKind = (availability: ScheduleAvailability, item?: UpdateScheduleItem): AutomationKind =>
+  availability === 'available' ? item?.state ?? 'manual' : availability;
 
 const scheduleText = (item: UpdateScheduleItem): string =>
   item.schedule_human ?? item.schedule ?? 'Расписание не объявлено';
@@ -202,12 +208,13 @@ const DataUpdateRow: FC<{
   task: DataRefreshTaskDefinition;
   status?: DataUpdateStatusItem;
   schedule?: UpdateScheduleItem;
+  scheduleAvailability: ScheduleAvailability;
   now: number;
   onOpenLog: (task: DataRefreshTaskDefinition, runId: string) => void;
-}> = ({ task, status, schedule, now, onOpenLog }) => {
+}> = ({ task, status, schedule, scheduleAvailability, now, onOpenLog }) => {
   const kind = statusKind(status);
   const statusMeta = STATUS_META[kind];
-  const automation = AUTOMATION_META[automationKind(schedule)];
+  const automation = AUTOMATION_META[automationKind(scheduleAvailability, schedule)];
   const details = statusDetails(status);
   const isRunning = kind === 'running';
   const hasLog = Boolean(status?.log_available && status?.run_id);
@@ -392,12 +399,13 @@ const DataUpdateCard: FC<{
   task: DataRefreshTaskDefinition;
   status?: DataUpdateStatusItem;
   schedule?: UpdateScheduleItem;
+  scheduleAvailability: ScheduleAvailability;
   now: number;
   onOpenLog: (task: DataRefreshTaskDefinition, runId: string) => void;
-}> = ({ task, status, schedule, now, onOpenLog }) => {
+}> = ({ task, status, schedule, scheduleAvailability, now, onOpenLog }) => {
   const kind = statusKind(status);
   const statusMeta = STATUS_META[kind];
-  const automation = AUTOMATION_META[automationKind(schedule)];
+  const automation = AUTOMATION_META[automationKind(scheduleAvailability, schedule)];
   const details = statusDetails(status);
   const isRunning = kind === 'running';
   const hasLog = Boolean(status?.log_available && status?.run_id);
@@ -561,13 +569,15 @@ export const DataUpdatesAdminPage: FC = () => {
   const [systemdAvailable, setSystemdAvailable] = useState<boolean | null>(null);
   const [scheduleLoading, setScheduleLoading] = useState(true);
   const [scheduleError, setScheduleError] = useState<string | null>(null);
+  const scheduleRequest = useRef(0);
   const [now, setNow] = useState(() => Date.now());
 
-  const [logOpen, setLogOpen] = useState(false);
-  const [logTask, setLogTask] = useState<DataRefreshTaskDefinition | null>(null);
+  const [logTarget, setLogTarget] = useState<{ task: DataRefreshTaskDefinition; runId: string } | null>(null);
   const [logRun, setLogRun] = useState<DataUpdateRunDetail | null>(null);
   const [logLoading, setLogLoading] = useState(false);
   const [logError, setLogError] = useState<string | null>(null);
+  const [logCheckedAt, setLogCheckedAt] = useState<string | null>(null);
+  const [logRetry, setLogRetry] = useState(0);
   const [copyState, setCopyState] = useState<'idle' | 'copied' | 'failed'>('idle');
 
   const loadStatuses = useCallback(async (silent = false) => {
@@ -595,12 +605,13 @@ export const DataUpdatesAdminPage: FC = () => {
   }, []);
 
   const loadSchedule = useCallback(async (silent = false) => {
+    const request = ++scheduleRequest.current;
     if (!silent) {
       setScheduleLoading(true);
-      setScheduleError(null);
     }
     try {
       const data = await fetchUpdateSchedule();
+      if (request !== scheduleRequest.current) return;
       const next: Record<string, UpdateScheduleItem> = {};
       for (const item of data.items) {
         next[item.task_id] = item;
@@ -608,12 +619,13 @@ export const DataUpdatesAdminPage: FC = () => {
       setSchedule(next);
       setScheduleGeneratedAt(data.generated_at);
       setSystemdAvailable(data.systemd_available);
+      setScheduleError(null);
     } catch (err) {
-      if (!silent) {
+      if (request === scheduleRequest.current) {
         setScheduleError(err instanceof Error ? err.message : 'Не удалось загрузить расписание обновлений');
       }
     } finally {
-      if (!silent) {
+      if (request === scheduleRequest.current) {
         setScheduleLoading(false);
       }
     }
@@ -625,9 +637,10 @@ export const DataUpdatesAdminPage: FC = () => {
   }, [loadSchedule, loadStatuses]);
 
   useEffect(() => {
+    if (!isAdmin) return;
     void loadStatuses();
     void loadSchedule();
-  }, [loadSchedule, loadStatuses]);
+  }, [isAdmin, loadSchedule, loadStatuses]);
 
   const counts = useMemo(() => {
     let success = 0;
@@ -666,21 +679,22 @@ export const DataUpdatesAdminPage: FC = () => {
   );
 
   useEffect(() => {
-    if (counts.running === 0) {
+    if (!isAdmin || counts.running === 0) {
       return;
     }
     const intervalId = window.setInterval(() => {
       void loadStatuses(true);
-    }, 10_000);
+    }, REFRESH_INTERVAL_MS);
     return () => window.clearInterval(intervalId);
-  }, [counts.running, loadStatuses]);
+  }, [counts.running, isAdmin, loadStatuses]);
 
   useEffect(() => {
+    if (!isAdmin) return;
     const intervalId = window.setInterval(() => {
       void loadSchedule(true);
     }, 60_000);
     return () => window.clearInterval(intervalId);
-  }, [loadSchedule]);
+  }, [isAdmin, loadSchedule]);
 
   useEffect(() => {
     const intervalId = window.setInterval(() => setNow(Date.now()), 30_000);
@@ -702,27 +716,50 @@ export const DataUpdatesAdminPage: FC = () => {
     return parts.join(' · ');
   }, [scheduleGeneratedAt, statusesGeneratedAt]);
 
-  const openLog = useCallback(async (task: DataRefreshTaskDefinition, runId: string) => {
-    setLogTask(task);
-    setLogOpen(true);
+  const openLog = useCallback((task: DataRefreshTaskDefinition, runId: string) => {
+    setLogTarget({ task, runId });
     setLogRun(null);
     setLogError(null);
+    setLogCheckedAt(null);
     setCopyState('idle');
     setLogLoading(true);
-    try {
-      setLogRun(await fetchDataUpdateRun(runId));
-    } catch (err) {
-      setLogError(err instanceof Error ? err.message : 'Не удалось загрузить лог обновления');
-    } finally {
-      setLogLoading(false);
-    }
   }, []);
 
+  useEffect(() => {
+    if (!isAdmin || !logTarget) return;
+    const { runId } = logTarget;
+    let active = true;
+    let timer: number | undefined;
+    let running = false;
+
+    const loadLog = async () => {
+      try {
+        const run = await fetchDataUpdateRun(runId);
+        if (!active) return;
+        running = run.status === 'running';
+        setLogRun(run);
+        setLogCheckedAt(new Date().toISOString());
+        setLogError(null);
+      } catch (err) {
+        if (!active) return;
+        setLogError(err instanceof Error ? err.message : 'Не удалось загрузить лог обновления');
+      } finally {
+        if (active) {
+          setLogLoading(false);
+          if (running) timer = window.setTimeout(() => void loadLog(), REFRESH_INTERVAL_MS);
+        }
+      }
+    };
+
+    void loadLog();
+    return () => {
+      active = false;
+      window.clearTimeout(timer);
+    };
+  }, [isAdmin, logRetry, logTarget]);
+
   const closeLog = useCallback(() => {
-    setLogOpen(false);
-    setLogRun(null);
-    setLogError(null);
-    setCopyState('idle');
+    setLogTarget(null);
   }, []);
 
   const downloadLog = useCallback(() => {
@@ -766,6 +803,9 @@ export const DataUpdatesAdminPage: FC = () => {
   }
 
   const isRefreshing = statusesLoading || scheduleLoading;
+  const scheduleAvailability: ScheduleAvailability = scheduleGeneratedAt
+    ? 'available'
+    : scheduleLoading ? 'loading' : 'unavailable';
 
   return (
     <Box sx={{ minHeight: '100vh', bgcolor: '#F4F7FD', py: { xs: 1.5, md: 3 }, px: { xs: 1, md: 2.5 } }}>
@@ -812,43 +852,50 @@ export const DataUpdatesAdminPage: FC = () => {
             )}
             <Chip size="small" label={`Нет данных: ${counts.empty}`} sx={{ bgcolor: '#F1F5F9', color: '#475569', fontWeight: 650 }} />
             <Divider orientation="vertical" flexItem sx={{ mx: 0.5, display: { xs: 'none', sm: 'block' } }} />
-            <Chip
-              size="small"
-              variant="outlined"
-              label={`Автоматически: ${automationCounts.scheduled}`}
-              sx={{ borderColor: 'rgba(46,125,50,0.45)', color: '#2E7D32', fontWeight: 650 }}
-            />
-            {automationCounts.manual > 0 && (
-              <Chip
-                size="small"
-                variant="outlined"
-                label={`Только вручную: ${automationCounts.manual}`}
-                sx={{ borderColor: 'rgba(71,85,105,0.35)', color: '#475569', fontWeight: 650 }}
-              />
+            {scheduleAvailability !== 'available' && (
+              <Chip size="small" variant="outlined" label={AUTOMATION_META[scheduleAvailability].label} />
             )}
-            {automationCounts.paused > 0 && (
-              <Chip
-                size="small"
-                variant="outlined"
-                label={`Приостановлено: ${automationCounts.paused}`}
-                sx={{ borderColor: 'rgba(138,82,0,0.4)', color: '#8A5200', fontWeight: 650 }}
-              />
-            )}
-            {automationCounts.problem > 0 && (
-              <Chip
-                size="small"
-                variant="outlined"
-                label={`Отключено или не установлено: ${automationCounts.problem}`}
-                sx={{ borderColor: 'rgba(180,35,24,0.4)', color: '#B42318', fontWeight: 650 }}
-              />
-            )}
-            {automationCounts.unknown > 0 && (
-              <Chip
-                size="small"
-                variant="outlined"
-                label={`Состояние неизвестно: ${automationCounts.unknown}`}
-                sx={{ borderColor: 'rgba(71,85,105,0.35)', color: '#475569', fontWeight: 650 }}
-              />
+            {scheduleAvailability === 'available' && (
+              <>
+                <Chip
+                  size="small"
+                  variant="outlined"
+                  label={`Автоматически: ${automationCounts.scheduled}`}
+                  sx={{ borderColor: 'rgba(46,125,50,0.45)', color: '#2E7D32', fontWeight: 650 }}
+                />
+                {automationCounts.manual > 0 && (
+                  <Chip
+                    size="small"
+                    variant="outlined"
+                    label={`Только вручную: ${automationCounts.manual}`}
+                    sx={{ borderColor: 'rgba(71,85,105,0.35)', color: '#475569', fontWeight: 650 }}
+                  />
+                )}
+                {automationCounts.paused > 0 && (
+                  <Chip
+                    size="small"
+                    variant="outlined"
+                    label={`Приостановлено: ${automationCounts.paused}`}
+                    sx={{ borderColor: 'rgba(138,82,0,0.4)', color: '#8A5200', fontWeight: 650 }}
+                  />
+                )}
+                {automationCounts.problem > 0 && (
+                  <Chip
+                    size="small"
+                    variant="outlined"
+                    label={`Отключено или не установлено: ${automationCounts.problem}`}
+                    sx={{ borderColor: 'rgba(180,35,24,0.4)', color: '#B42318', fontWeight: 650 }}
+                  />
+                )}
+                {automationCounts.unknown > 0 && (
+                  <Chip
+                    size="small"
+                    variant="outlined"
+                    label={`Состояние неизвестно: ${automationCounts.unknown}`}
+                    sx={{ borderColor: 'rgba(71,85,105,0.35)', color: '#475569', fontWeight: 650 }}
+                  />
+                )}
+              </>
             )}
             {checkedAt && (
               <Tooltip title={checkedDetails}>
@@ -873,10 +920,13 @@ export const DataUpdatesAdminPage: FC = () => {
         {scheduleError && (
           <Alert
             severity="warning"
-            action={<Button color="inherit" size="small" onClick={() => void loadSchedule()} sx={{ minHeight: 44 }}>Повторить</Button>}
+            action={<Button color="inherit" size="small" disabled={scheduleLoading} onClick={() => void loadSchedule()} sx={{ minHeight: 44 }}>Повторить</Button>}
             sx={{ mb: 2, borderRadius: 2 }}
           >
-            {scheduleError}. Колонки автоматизации и расписания временно недоступны.
+            <Box>{scheduleError}</Box>
+            {scheduleGeneratedAt
+              ? `Показано последнее загруженное расписание от ${formatDateTime(scheduleGeneratedAt)}. Данные могут быть устаревшими.`
+              : 'Расписание и режим запуска временно недоступны.'}
           </Alert>
         )}
 
@@ -901,13 +951,14 @@ export const DataUpdatesAdminPage: FC = () => {
           </Paper>
         ) : (
           <>
-            <Stack spacing={1.25} sx={{ display: { xs: 'flex', md: 'none' } }}>
+            <Stack spacing={1.25} sx={{ display: { xs: 'flex', lg: 'none' } }}>
               {DATA_REFRESH_TASKS.map((task) => (
                 <DataUpdateCard
                   key={task.id}
                   task={task}
                   status={statuses[task.id]}
                   schedule={schedule[task.id]}
+                  scheduleAvailability={scheduleAvailability}
                   now={now}
                   onOpenLog={openLog}
                 />
@@ -921,7 +972,7 @@ export const DataUpdatesAdminPage: FC = () => {
               role="region"
               aria-label="Таблица источников данных: если видны не все столбцы, прокрутите по горизонтали"
               sx={{
-                display: { xs: 'none', md: 'block' },
+                display: { xs: 'none', lg: 'block' },
                 borderRadius: 3,
                 borderColor: 'rgba(26,66,118,0.12)',
                 maxHeight: { md: 'calc(100vh - 240px)' },
@@ -950,6 +1001,7 @@ export const DataUpdatesAdminPage: FC = () => {
                       task={task}
                       status={statuses[task.id]}
                       schedule={schedule[task.id]}
+                      scheduleAvailability={scheduleAvailability}
                       now={now}
                       onOpenLog={openLog}
                     />
@@ -960,16 +1012,18 @@ export const DataUpdatesAdminPage: FC = () => {
           </>
         )}
 
-        <Typography variant="caption" sx={{ display: 'block', mt: 1.5, px: 0.5, color: MUTED_TEXT }}>
-          Пункты без таймера запускаются только вручную; автоматические обновления по расписанию также учитываются в статусах.
-        </Typography>
+        {scheduleAvailability === 'available' && (
+          <Typography variant="caption" sx={{ display: 'block', mt: 1.5, px: 0.5, color: MUTED_TEXT }}>
+            Пункты без таймера запускаются только вручную; автоматические обновления по расписанию также учитываются в статусах.
+          </Typography>
+        )}
       </Container>
 
-      <Dialog open={logOpen} onClose={closeLog} maxWidth="md" fullWidth scroll="paper">
+      <Dialog open={logTarget !== null} onClose={closeLog} maxWidth="md" fullWidth scroll="paper">
         <DialogTitle sx={{ pr: 6 }}>
           <Stack direction="row" alignItems="center" spacing={1} flexWrap="wrap" useFlexGap>
             <Typography component="span" variant="h6" fontWeight={700} color="#17345B">
-              {logTask?.statusLabel ?? 'Лог обновления'}
+              {logTarget?.task.statusLabel ?? 'Лог обновления'}
             </Typography>
             {logRun && (
               <Chip
@@ -994,6 +1048,11 @@ export const DataUpdatesAdminPage: FC = () => {
               {formatDuration(logRun.duration_ms) ? ` · ${formatDuration(logRun.duration_ms)}` : ''}
             </Typography>
           )}
+          {logCheckedAt && (logRun?.status === 'running' || logError) && (
+            <Typography variant="caption" color="text.secondary" sx={{ display: 'block', mt: 0.5 }}>
+              Лог загружен: {formatDateTime(logCheckedAt)}
+            </Typography>
+          )}
         </DialogTitle>
         <DialogContent dividers>
           {copyState === 'failed' && (
@@ -1001,25 +1060,45 @@ export const DataUpdatesAdminPage: FC = () => {
               Браузер не разрешил доступ к буферу обмена. Выделите текст лога вручную и нажмите Ctrl+C.
             </Alert>
           )}
-          {logLoading && (
+          {logLoading && !logRun && (
             <Box sx={{ display: 'grid', placeItems: 'center', py: 5 }}>
               <CircularProgress size={28} />
             </Box>
           )}
-          {!logLoading && logError && (
-            <Alert severity="error" sx={{ borderRadius: 2 }}>{logError}</Alert>
+          {logError && (
+            <Alert
+              severity={logRun ? 'warning' : 'error'}
+              sx={{ mb: logRun ? 2 : 0, borderRadius: 2 }}
+              action={(
+                <Button
+                  color="inherit"
+                  size="small"
+                  disabled={logLoading}
+                  onClick={() => {
+                    setLogLoading(true);
+                    setLogRetry((value) => value + 1);
+                  }}
+                  sx={{ minHeight: 44 }}
+                >
+                  Повторить
+                </Button>
+              )}
+            >
+              {logError}
+              {logRun && <Box>Показан последний загруженный лог.</Box>}
+            </Alert>
           )}
-          {!logLoading && !logError && logRun?.error_message && (
+          {logRun?.error_message && (
             <Alert severity="error" sx={{ mb: 2, borderRadius: 2 }}>
               {logRun.error_message}
             </Alert>
           )}
-          {!logLoading && !logError && logRun?.warning_message && (
+          {logRun?.warning_message && (
             <Alert severity="warning" sx={{ mb: 2, borderRadius: 2 }}>
               {logRun.warning_message}
             </Alert>
           )}
-          {!logLoading && !logError && logRun?.log && (
+          {logRun?.log && (
             <Box
               component="pre"
               sx={{
@@ -1046,7 +1125,10 @@ export const DataUpdatesAdminPage: FC = () => {
             </Alert>
           )}
         </DialogContent>
-        <DialogActions sx={{ px: 3, py: 2 }}>
+        <DialogActions
+          disableSpacing
+          sx={{ px: 3, py: 2, gap: 1, flexWrap: 'wrap', '& .MuiButton-root': { minHeight: 44, whiteSpace: 'nowrap' } }}
+        >
           <Button
             onClick={downloadLog}
             disabled={!logRun?.log}

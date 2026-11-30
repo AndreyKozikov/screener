@@ -10,15 +10,14 @@ interface UiState {
   
   // Dataset refresh trigger
   dataRefreshVersion: number;
-  refreshDialogRequested: boolean;
+  isDataRefreshing: boolean;
   
   // Actions
   toggleDrawer: () => void;
   setDrawerOpen: (open: boolean) => void;
   setInitializing: (loading: boolean) => void;
   triggerDataRefresh: () => void;
-  requestRefreshDialog: () => void;
-  clearRefreshDialogRequest: () => void;
+  setDataRefreshing: (refreshing: boolean) => void;
 }
 
 export const useUiStore = create<UiState>((set) => ({
@@ -26,7 +25,7 @@ export const useUiStore = create<UiState>((set) => ({
   isDrawerOpen: false,
   isInitializing: true,
   dataRefreshVersion: 0,
-  refreshDialogRequested: false,
+  isDataRefreshing: false,
   
   // Actions
   
@@ -41,8 +40,7 @@ export const useUiStore = create<UiState>((set) => ({
   triggerDataRefresh: () => set((state) => ({
     dataRefreshVersion: state.dataRefreshVersion + 1,
   })),
-  requestRefreshDialog: () => set({ refreshDialogRequested: true }),
-  clearRefreshDialogRequest: () => set({ refreshDialogRequested: false }),
+  setDataRefreshing: (refreshing) => set({ isDataRefreshing: refreshing }),
 }));
 
 
